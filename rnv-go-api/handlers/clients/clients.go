@@ -184,6 +184,10 @@ func Create(db *gorm.DB) gin.HandlerFunc {
 
 		// If created by an affiliate, auto-assign to themselves
 		if role == "affiliate" || role == "collaborator" {
+			if currentUserID == "" {
+				c.JSON(http.StatusUnauthorized, gin.H{"success": false, "error": "Sesion de colaborador sin usuario valido - vuelve a iniciar sesion"})
+				return
+			}
 			client.AffiliateID = &currentUserID
 		} else {
 			// Sanitize: convert empty string affiliateId to nil to avoid FK violation

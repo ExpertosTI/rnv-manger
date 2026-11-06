@@ -50,9 +50,12 @@ func RequireAuth(jwtSecret string) gin.HandlerFunc {
 			return
 		}
 
-		// 4. Try OTP JWT first (new auth)
+		// 4. Try OTP JWT first (new auth).
+		// IMPORTANT: legacy user JWTs share the same HS256 secret and also parse as
+		// OTPClaims (role maps; email empty). Accept OTP only when email is present,
+		// otherwise affiliates get userID="" and see 0 clients (affiliate_id = "").
 		otpClaims, err := serviceslayer.ValidateOTPJWT(tokenStr, jwtSecret)
-		if err == nil {
+		if err == nil && strings.TrimSpace(otpClaims.Email) != "" {
 			c.Set("email", otpClaims.Email)
 			c.Set("userRole", otpClaims.Role)
 			c.Set("allowedEmailID", otpClaims.AllowedEmailID)
