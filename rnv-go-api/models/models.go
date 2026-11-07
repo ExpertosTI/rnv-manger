@@ -99,15 +99,47 @@ type Client struct {
 	MonthlyFeeCompany             float64    `gorm:"default:0" json:"monthlyFeeCompany"`
 	ImplementationChecklist       JSON       `gorm:"type:jsonb" json:"implementationChecklist,omitempty"`
 	AffiliateID                   *string    `gorm:"index" json:"affiliateId,omitempty"`
-	Affiliate        *User      `gorm:"foreignKey:AffiliateID" json:"affiliate,omitempty"`
-	VPSList          []VPS      `gorm:"foreignKey:ClientID" json:"vpsList,omitempty"`
-	Services         []Service  `gorm:"foreignKey:ClientID" json:"services,omitempty"`
-	Payments         []Payment  `gorm:"foreignKey:ClientID" json:"payments,omitempty"`
-	CreatedAt        time.Time  `json:"createdAt"`
-	UpdatedAt        time.Time  `json:"updatedAt"`
+	Affiliate        *User          `gorm:"foreignKey:AffiliateID" json:"affiliate,omitempty"`
+	VPSList          []VPS          `gorm:"foreignKey:ClientID" json:"vpsList,omitempty"`
+	Services         []Service      `gorm:"foreignKey:ClientID" json:"services,omitempty"`
+	Payments         []Payment      `gorm:"foreignKey:ClientID" json:"payments,omitempty"`
+	Charges          []ClientCharge `gorm:"foreignKey:ClientID" json:"charges,omitempty"`
+	CreatedAt        time.Time      `json:"createdAt"`
+	UpdatedAt        time.Time      `json:"updatedAt"`
 }
 
 func (c *Client) BeforeCreate(tx *gorm.DB) error {
+	if c.ID == "" {
+		c.ID = cuid.New()
+	}
+	return nil
+}
+
+// ClientCharge model
+type ClientCharge struct {
+	ID               string    `gorm:"type:text;primaryKey" json:"id"`
+	ClientID         string    `gorm:"type:text;not null;index" json:"clientId"`
+	Client           *Client   `gorm:"foreignKey:ClientID;constraint:OnDelete:CASCADE" json:"client,omitempty"`
+	Concepto         string    `gorm:"type:text;not null" json:"concepto"`
+	Monto            float64   `gorm:"type:numeric;default:0" json:"monto"`
+	Moneda           string    `gorm:"type:text;default:'DOP'" json:"moneda"` // USD | DOP
+	Ciclo            string    `gorm:"type:text;default:'mensual'" json:"ciclo"` // mensual | trimestral | semestral | anual | unico
+	DiaCobro         int       `gorm:"default:1" json:"diaCobro"` // 1-28
+	Meses            string    `gorm:"type:text;default:''" json:"meses"` // lista de meses o mes de inicio; puede quedar vacío ("sin confirmar")
+	MetodoPago       string    `gorm:"type:text;default:'transferencia'" json:"metodoPago"` // transferencia | efectivo | tarjeta | paypal | otro
+	MontoColaborador float64   `gorm:"type:numeric;default:0" json:"montoColaborador"`
+	MontoRenace      float64   `gorm:"type:numeric;default:0" json:"montoRenace"`
+	Activo           bool      `gorm:"default:true" json:"activo"`
+	Notas            *string   `gorm:"type:text" json:"notas,omitempty"`
+	CreatedAt        time.Time `json:"createdAt"`
+	UpdatedAt        time.Time `json:"updatedAt"`
+}
+
+func (ClientCharge) TableName() string {
+	return "client_charges"
+}
+
+func (c *ClientCharge) BeforeCreate(tx *gorm.DB) error {
 	if c.ID == "" {
 		c.ID = cuid.New()
 	}

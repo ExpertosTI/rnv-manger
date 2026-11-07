@@ -3,6 +3,7 @@ package clients
 import (
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -34,6 +35,7 @@ func List(db *gorm.DB) gin.HandlerFunc {
 
 		query := db.Model(&models.Client{}).
 			Preload("Affiliate").
+			Preload("Charges").
 			Preload("VPSList.Services").Preload("Services").
 			Preload("Payments", func(db *gorm.DB) *gorm.DB {
 				return db.Order("date desc").Limit(5)
@@ -71,6 +73,8 @@ func List(db *gorm.DB) gin.HandlerFunc {
 			ImplementationBalance   float64    `json:"implementationBalance"`
 			TotalCollaboratorEarned float64    `json:"totalCollaboratorEarned"`
 			TotalCompanyEarned      float64    `json:"totalCompanyEarned"`
+			MonthlyEquivalent       float64    `json:"monthlyEquivalent"`
+			ChargesCount            int        `json:"chargesCount"`
 		}
 
 		now := time.Now()
@@ -141,6 +145,36 @@ func List(db *gorm.DB) gin.HandlerFunc {
 				implBalance = 0
 			}
 
+			monthlyEquiv := 0.0
+			activeChargesCount := 0
+			for _, ch := range cl.Charges {
+				if !ch.Activo {
+					continue
+				}
+				activeChargesCount++
+				switch strings.ToLower(ch.Ciclo) {
+				case "mensual":
+					monthlyEquiv += ch.Monto
+				case "trimestral":
+					monthlyEquiv += ch.Monto / 3.0
+				case "semestral":
+					monthlyEquiv += ch.Monto / 6.0
+				case "anual":
+					monthlyEquiv += ch.Monto / 12.0
+				case "unico":
+					// No recurrente
+				default:
+					monthlyEquiv += ch.Monto
+				}
+			}
+			if activeChargesCount == 0 {
+				if strings.ToLower(cl.BillingCycle) == "annual" && cl.AnnualFee > 0 {
+					monthlyEquiv = cl.AnnualFee / 12.0
+				} else {
+					monthlyEquiv = cl.MonthlyFee
+				}
+			}
+
 			enriched = append(enriched, EnrichedClient{
 				Client: cl,
 				CalculatedCosts: gin.H{
@@ -163,6 +197,8 @@ func List(db *gorm.DB) gin.HandlerFunc {
 				ImplementationBalance:   implBalance,
 				TotalCollaboratorEarned: colabEarned,
 				TotalCompanyEarned:      compEarned,
+				MonthlyEquivalent:       monthlyEquiv,
+				ChargesCount:            len(cl.Charges),
 			})
 		}
 		if enriched == nil {
@@ -222,7 +258,7 @@ func Get(db *gorm.DB) gin.HandlerFunc {
 		id := c.Param("id")
 
 		var client models.Client
-		if err := db.Preload("Affiliate").Preload("VPSList.Services").Preload("Services").
+		if err := db.Preload("Affiliate").Preload("Charges").Preload("VPSList.Services").Preload("Services").
 			Preload("Payments", func(db *gorm.DB) *gorm.DB {
 				return db.Order("date desc")
 			}).First(&client, "id = ?", id).Error; err != nil {

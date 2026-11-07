@@ -152,6 +152,18 @@ export const clients = {
         }),
 };
 
+// ── Client Charges ──────────────────────────────────────────────────────────
+
+export const charges = {
+    listByClient: (clientId: string) => request<ApiList<ClientCharge>>(`/clients/${clientId}/charges`),
+    create: (clientId: string, data: Partial<ClientCharge>) =>
+        request<ApiItem<ClientCharge>>(`/clients/${clientId}/charges`, { method: "POST", body: JSON.stringify(data) }),
+    get: (id: string) => request<ApiItem<ClientCharge>>(`/charges/${id}`),
+    update: (id: string, data: Partial<ClientCharge>) =>
+        request<ApiItem<ClientCharge>>(`/charges/${id}`, { method: "PUT", body: JSON.stringify(data) }),
+    delete: (id: string) => request<ApiSuccess>(`/charges/${id}`, { method: "DELETE" }),
+};
+
 // ── Affiliates & Collaborators ────────────────────────────────────────────────
 
 export const affiliates = {
@@ -570,6 +582,24 @@ export interface AffiliateInvite {
     createdAt: string;
 }
 
+export interface ClientCharge {
+    id: string;
+    clientId: string;
+    concepto: string;
+    monto: number;
+    moneda: "USD" | "DOP";
+    ciclo: "mensual" | "trimestral" | "semestral" | "anual" | "unico";
+    diaCobro: number;
+    meses: string;
+    metodoPago: "transferencia" | "efectivo" | "tarjeta" | "paypal" | "otro";
+    montoColaborador: number;
+    montoRenace: number;
+    activo: boolean;
+    notas?: string;
+    createdAt?: string;
+    updatedAt?: string;
+}
+
 export interface Client {
     id: string;
     name: string;
@@ -603,6 +633,9 @@ export interface Client {
     vpsList?: VPS[];
     services?: Service[];
     payments?: Payment[];
+    charges?: ClientCharge[];
+    monthlyEquivalent?: number;
+    chargesCount?: number;
     calculatedCosts?: { vps: number; services: number; baseFee: number; total: number };
     syncedWithOdoo?: boolean;
     isOverdue?: boolean;

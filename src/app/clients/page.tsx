@@ -1330,6 +1330,25 @@ export default function ClientsPage() {
                     ) : (
                         <div className="grid gap-3.5">
                             {filteredClients.map((client, index) => {
+                                // Cálculo de Total Mensual Equivalente desde Cobros
+                                const activeCharges = (client.charges || []).filter(c => c.activo);
+                                const hasCharges = activeCharges.length > 0;
+                                let chargesEquivUSD = 0;
+                                let chargesEquivDOP = 0;
+                                if (hasCharges) {
+                                    for (const ch of activeCharges) {
+                                        let factor = 1;
+                                        if (ch.ciclo === "mensual") factor = 1;
+                                        else if (ch.ciclo === "trimestral") factor = 1 / 3;
+                                        else if (ch.ciclo === "semestral") factor = 1 / 6;
+                                        else if (ch.ciclo === "anual") factor = 1 / 12;
+                                        else if (ch.ciclo === "unico") factor = 0;
+                                        const v = ch.monto * factor;
+                                        if (ch.moneda === "DOP") chargesEquivDOP += v;
+                                        else chargesEquivUSD += v;
+                                    }
+                                }
+
                                 const totalMonthly = client.calculatedCosts?.total ?? client.monthlyFee ?? 0;
                                 const isAnnual = client.billingCycle === "annual";
                                 const amountUSD = isAnnual ? (client.annualFee || totalMonthly * 12) : totalMonthly;
@@ -1551,18 +1570,44 @@ export default function ClientsPage() {
                                                     {/* Right: Pricing & Quick Actions */}
                                                     <div className="flex flex-wrap sm:flex-nowrap items-center justify-between lg:justify-end gap-4 pt-2 sm:pt-0 border-t sm:border-t-0 border-gray-100">
                                                         <div className="text-left sm:text-right">
-                                                            <p className="text-lg font-black text-gray-900 leading-tight">
-                                                                {totalDisplay}
-                                                            </p>
-                                                            {mode === "USD" ? (
-                                                                <p className="text-[11px] font-bold text-emerald-600">
-                                                                    ≈ {dopEquivalent}
-                                                                </p>
-                                                            ) : mode === "DOP" ? (
-                                                                <p className="text-[11px] font-bold text-emerald-600">
-                                                                    Base: {usdEquivalent}
-                                                                </p>
-                                                            ) : null}
+                                                            {hasCharges ? (
+                                                                <>
+                                                                    <div className="flex items-center justify-start sm:justify-end gap-1.5 mb-0.5">
+                                                                        <span className="text-[10px] font-extrabold uppercase px-1.5 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200">
+                                                                            {activeCharges.length} {activeCharges.length === 1 ? "cobro" : "cobros"}
+                                                                        </span>
+                                                                    </div>
+                                                                    <p className="text-lg font-black text-gray-900 leading-tight">
+                                                                        {chargesEquivUSD > 0 && chargesEquivDOP > 0 ? (
+                                                                            <span className="text-sm font-bold">
+                                                                                ${chargesEquivUSD.toLocaleString("es-DO", { minimumFractionDigits: 0, maximumFractionDigits: 2 })} + RD${chargesEquivDOP.toLocaleString("es-DO", { minimumFractionDigits: 0, maximumFractionDigits: 2 })}/m
+                                                                            </span>
+                                                                        ) : chargesEquivDOP > 0 ? (
+                                                                            <span>RD${chargesEquivDOP.toLocaleString("es-DO", { minimumFractionDigits: 0, maximumFractionDigits: 2 })}/m</span>
+                                                                        ) : (
+                                                                            <span>${chargesEquivUSD.toLocaleString("es-DO", { minimumFractionDigits: 0, maximumFractionDigits: 2 })}/m</span>
+                                                                        )}
+                                                                    </p>
+                                                                    <p className="text-[11px] font-bold text-indigo-600">
+                                                                        ≈ {format(chargesEquivUSD + (chargesEquivDOP / (rate || 60)))}/mes equiv.
+                                                                    </p>
+                                                                </>
+                                                            ) : (
+                                                                <>
+                                                                    <p className="text-lg font-black text-gray-900 leading-tight">
+                                                                        {totalDisplay}
+                                                                    </p>
+                                                                    {mode === "USD" ? (
+                                                                        <p className="text-[11px] font-bold text-emerald-600">
+                                                                            ≈ {dopEquivalent}
+                                                                        </p>
+                                                                    ) : mode === "DOP" ? (
+                                                                        <p className="text-[11px] font-bold text-emerald-600">
+                                                                            Base: {usdEquivalent}
+                                                                        </p>
+                                                                    ) : null}
+                                                                </>
+                                                            )}
                                                             <p className="text-[11px] text-gray-500">
                                                                 {client.services?.length || 0} servicio(s) · {client.vpsList?.length || 0} VPS
                                                             </p>

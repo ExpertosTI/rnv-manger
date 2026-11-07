@@ -155,6 +155,11 @@ func main() {
 		auth.DELETE("/clients/:id", clientsHandler.Delete(db))
 		auth.POST("/clients/:id/abonos", clientsHandler.RecordAbono(db))
 		auth.PUT("/clients/:id/stage", clientsHandler.UpdateStage(db))
+		auth.GET("/clients/:id/charges", clientsHandler.ListCharges(db))
+		auth.POST("/clients/:id/charges", clientsHandler.CreateCharge(db))
+		auth.GET("/charges/:id", clientsHandler.GetCharge(db))
+		auth.PUT("/charges/:id", clientsHandler.UpdateCharge(db))
+		auth.DELETE("/charges/:id", clientsHandler.DeleteCharge(db))
 
 		// Services
 		auth.GET("/services", servicesHandler.List(db))

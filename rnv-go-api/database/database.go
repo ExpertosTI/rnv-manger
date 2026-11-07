@@ -40,11 +40,15 @@ func AutoMigrate(db *gorm.DB) {
 		&models.ScheduledTask{},
 		&models.InventorySnapshot{},
 		&models.AffiliateInvite{},
+		&models.ClientCharge{},
 	)
 	if err != nil {
 		log.Fatalf("[DB] AutoMigrate failed: %v", err)
 	}
 	log.Println("[DB] Schema migrated successfully")
+
+	// Run charges migration and data seeding safely
+	MigrateAndSeedCharges(db)
 
 	// Clean up legacy/orphan Swarm replica task records that were incorrectly saved as services
 	cleanupRes := db.Exec(`DELETE FROM services WHERE name ~ '\.[0-9]+\.[a-zA-Z0-9]{5,}' OR url ~ '\.[0-9]+\.[a-zA-Z0-9]{5,}'`)

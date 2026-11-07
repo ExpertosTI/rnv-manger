@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import { motion } from "framer-motion";
 import { useToast } from "@/components/ui/toast";
-import { clients as clientsApi, services as servicesApi, billing as billingApi, type Service } from "@/lib/api";
+import { clients as clientsApi, services as servicesApi, billing as billingApi, charges as chargesApi, type Service, type ClientCharge } from "@/lib/api";
 import { ServiceIcon } from "@/components/ServiceIcon";
 import { useCurrency } from "@/lib/currency";
 import { CurrencyToggle } from "@/components/CurrencyToggle";
@@ -38,6 +38,7 @@ interface ClientDetail {
     vpsList: Array<{ id: string; name: string; ipAddress: string; status: string; monthlyCost: number }>;
     services: Array<{ id: string; name: string; type: string; url: string | null; monthlyCost: number; annualCost?: number; billingCycle?: string; status: string }>;
     payments: Array<{ id: string; amount: number; date: string; status: string; odooInvoiceName: string | null }>;
+    charges?: ClientCharge[];
     vpsCost: number;
     serviceCost: number;
     totalMonthlyCost: number;
@@ -88,6 +89,29 @@ export default function ClientDetailPage() {
     const [serviceToDelete, setServiceToDelete] = useState<{ id: string; name: string } | null>(null);
     const [isDeletingService, setIsDeletingService] = useState(false);
 
+    // Charges state
+    const [chargesList, setChargesList] = useState<ClientCharge[]>([]);
+    const [isChargeModalOpen, setIsChargeModalOpen] = useState(false);
+    const [editingCharge, setEditingCharge] = useState<ClientCharge | null>(null);
+    const [chargeToDelete, setChargeToDelete] = useState<ClientCharge | null>(null);
+    const [isSubmittingCharge, setIsSubmittingCharge] = useState(false);
+    const [isDeletingCharge, setIsDeletingCharge] = useState(false);
+
+    const [chargeForm, setChargeForm] = useState({
+        concepto: "",
+        monto: "",
+        moneda: "DOP" as "USD" | "DOP",
+        ciclo: "mensual" as "mensual" | "trimestral" | "semestral" | "anual" | "unico",
+        diaCobro: "1",
+        meses: "",
+        metodoPago: "transferencia" as "transferencia" | "efectivo" | "tarjeta" | "paypal" | "otro",
+        montoColaborador: "0",
+        montoRenace: "0",
+        activo: true,
+        notas: "",
+        isUnconfirmedMonths: false,
+    });
+
     // Modals
     const [isQuickPayOpen, setIsQuickPayOpen] = useState(false);
     const [payCurrency, setPayCurrency] = useState<"USD" | "DOP">("USD");
@@ -125,8 +149,11 @@ export default function ClientDetailPage() {
 
             if (clientRes.success) {
                 const c = clientRes.data;
+                const chs = c.charges ?? [];
+                setChargesList(chs);
                 setClient({
                     ...c,
+                    charges: chs,
                     billingCycle: c.billingCycle || "monthly",
                     annualFee: c.annualFee || 0,
                     paymentMonth: c.paymentMonth || 1,
@@ -454,6 +481,149 @@ export default function ClientDetailPage() {
         }
     };
 
+    // ── CHARGES HANDLERS & HELPERS ──
+    const formatMonthList = (mesesStr?: string): string => {
+        if (!mesesStr || !mesesStr.trim()) return "Sin confirmar";
+        const monthNames = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"];
+        const nums = mesesStr.split(",").map(x => parseInt(x.trim(), 10)).filter(n => !isNaN(n) && n >= 1 && n <= 12);
+        if (!nums.length) return "Sin confirmar";
+        return nums.map(n => monthNames[n - 1]).join(", ");
+    };
+
+    const computeMonthlyEquivDisplay = (charges: ClientCharge[]): string => {
+        let usd = 0;
+        let dop = 0;
+        for (const ch of charges) {
+            if (!ch.activo) continue;
+            let factor = 1;
+            if (ch.ciclo === "mensual") factor = 1;
+            else if (ch.ciclo === "trimestral") factor = 1 / 3;
+            else if (ch.ciclo === "semestral") factor = 1 / 6;
+            else if (ch.ciclo === "anual") factor = 1 / 12;
+            else if (ch.ciclo === "unico") factor = 0;
+
+            const val = ch.monto * factor;
+            if (ch.moneda === "DOP") dop += val;
+            else usd += val;
+        }
+        const parts = [];
+        if (usd > 0) parts.push(`$${usd.toLocaleString("es-DO", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USD`);
+        if (dop > 0) parts.push(`RD$${dop.toLocaleString("es-DO", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
+        if (!parts.length) return "$0.00 /mes";
+        return parts.join(" + ") + " /mes";
+    };
+
+    const openNewChargeModal = () => {
+        setEditingCharge(null);
+        setChargeForm({
+            concepto: "",
+            monto: "",
+            moneda: (client?.currency as "USD" | "DOP") || "DOP",
+            ciclo: "mensual",
+            diaCobro: String(client?.paymentDay || 1),
+            meses: "",
+            metodoPago: "transferencia",
+            montoColaborador: "0",
+            montoRenace: "0",
+            activo: true,
+            notas: "",
+            isUnconfirmedMonths: false,
+        });
+        setIsChargeModalOpen(true);
+    };
+
+    const openEditChargeModal = (ch: ClientCharge) => {
+        setEditingCharge(ch);
+        setChargeForm({
+            concepto: ch.concepto || "",
+            monto: String(ch.monto || ""),
+            moneda: ch.moneda || "DOP",
+            ciclo: ch.ciclo || "mensual",
+            diaCobro: String(ch.diaCobro || 1),
+            meses: ch.meses || "",
+            metodoPago: ch.metodoPago || "transferencia",
+            montoColaborador: String(ch.montoColaborador || 0),
+            montoRenace: String(ch.montoRenace || 0),
+            activo: ch.activo ?? true,
+            notas: ch.notas || "",
+            isUnconfirmedMonths: !ch.meses || ch.meses.trim() === "",
+        });
+        setIsChargeModalOpen(true);
+    };
+
+    const handleSaveCharge = async (e: React.FormEvent) => {
+        e.preventDefault();
+        const m = parseFloat(chargeForm.monto);
+        if (isNaN(m) || m < 0) {
+            addToast("El monto debe ser un número válido mayor o igual a 0", "error");
+            return;
+        }
+        if (!chargeForm.concepto.trim()) {
+            addToast("El concepto es obligatorio", "error");
+            return;
+        }
+        const d = parseInt(chargeForm.diaCobro, 10);
+        const dia = isNaN(d) || d < 1 || d > 28 ? 1 : d;
+        const colab = parseFloat(chargeForm.montoColaborador) || 0;
+        const renace = parseFloat(chargeForm.montoRenace) || Math.max(0, m - colab);
+
+        setIsSubmittingCharge(true);
+        try {
+            const payload: Partial<ClientCharge> = {
+                concepto: chargeForm.concepto.trim(),
+                monto: m,
+                moneda: chargeForm.moneda,
+                ciclo: chargeForm.ciclo,
+                diaCobro: dia,
+                meses: chargeForm.isUnconfirmedMonths ? "" : chargeForm.meses.trim(),
+                metodoPago: chargeForm.metodoPago,
+                montoColaborador: colab,
+                montoRenace: renace,
+                activo: chargeForm.activo,
+                notas: chargeForm.notas.trim() || undefined,
+            };
+
+            let res;
+            if (editingCharge) {
+                res = await chargesApi.update(editingCharge.id, payload);
+            } else {
+                res = await chargesApi.create(clientId, payload);
+            }
+
+            if (res.success) {
+                addToast(editingCharge ? "Cobro actualizado correctamente" : "Cobro creado exitosamente", "success");
+                setIsChargeModalOpen(false);
+                setEditingCharge(null);
+                fetchClient();
+            } else {
+                addToast(res.message || "Error al guardar cobro", "error");
+            }
+        } catch (err) {
+            addToast(err instanceof Error ? err.message : "Error al guardar cobro", "error");
+        } finally {
+            setIsSubmittingCharge(false);
+        }
+    };
+
+    const handleConfirmDeleteCharge = async () => {
+        if (!chargeToDelete) return;
+        setIsDeletingCharge(true);
+        try {
+            const res = await chargesApi.delete(chargeToDelete.id);
+            if (res.success) {
+                addToast("Cobro eliminado correctamente", "success");
+                setChargeToDelete(null);
+                fetchClient();
+            } else {
+                addToast(res.message || "Error al eliminar cobro", "error");
+            }
+        } catch (err) {
+            addToast(err instanceof Error ? err.message : "Error al eliminar cobro", "error");
+        } finally {
+            setIsDeletingCharge(false);
+        }
+    };
+
     if (isLoading) {
         return (
             <div className="flex items-center justify-center py-20">
@@ -748,6 +918,169 @@ export default function ClientDetailPage() {
                                 <p className="text-xs text-gray-600 mt-1 italic">{client.notes || "Sin notas adicionales"}</p>
                             )}
                         </div>
+                    </CardContent>
+                </Card>
+
+                {/* ── SECCIÓN DE COBROS, CICLOS Y MÉTODOS DE PAGO ── */}
+                <Card className="bg-white/80 backdrop-blur rounded-3xl border-2 border-gray-100 shadow-sm">
+                    <CardHeader className="pb-3 border-b border-gray-100">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                            <div className="flex items-center gap-2.5">
+                                <div className="w-9 h-9 rounded-2xl bg-indigo-50 border border-indigo-100 flex items-center justify-center text-indigo-600 font-bold shrink-0">
+                                    <DollarSign className="w-5 h-5" />
+                                </div>
+                                <div>
+                                    <CardTitle className="text-base font-bold text-gray-900 flex items-center gap-2">
+                                        Cobros del Cliente
+                                        <Badge variant="outline" className="text-xs font-bold bg-indigo-50 text-indigo-700 border-indigo-200">
+                                            {chargesList.length}
+                                        </Badge>
+                                    </CardTitle>
+                                    <p className="text-xs text-gray-500">Múltiples cobros, periodicidad, partidas y métodos de pago</p>
+                                </div>
+                            </div>
+                            <div className="flex items-center gap-3">
+                                {chargesList.length > 0 && (
+                                    <div className="text-right hidden md:block">
+                                        <span className="text-[11px] text-gray-400 font-semibold block">Total mensual equiv.:</span>
+                                        <span className="text-xs font-black text-indigo-700">
+                                            {computeMonthlyEquivDisplay(chargesList)}
+                                        </span>
+                                    </div>
+                                )}
+                                <Button
+                                    size="sm"
+                                    onClick={openNewChargeModal}
+                                    className="bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs gap-1.5 h-8 font-semibold shadow-sm"
+                                >
+                                    <Plus size={14} />
+                                    Agregar Cobro
+                                </Button>
+                            </div>
+                        </div>
+                    </CardHeader>
+                    <CardContent className="p-4 sm:p-5">
+                        {chargesList.length === 0 ? (
+                            <div className="text-center py-8 px-4 border border-dashed border-gray-200 rounded-2xl bg-gray-50/50">
+                                <DollarSign className="w-8 h-8 text-gray-400 mx-auto mb-2 opacity-60" />
+                                <p className="text-xs font-semibold text-gray-700">Sin cobros desglosados</p>
+                                <p className="text-[11px] text-gray-400 mt-0.5 mb-3">Este cliente aún no tiene cobros configurados en esta sección.</p>
+                                <Button
+                                    size="sm"
+                                    onClick={openNewChargeModal}
+                                    className="bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs gap-1 h-7 font-medium"
+                                >
+                                    <Plus size={12} />
+                                    Crear Primer Cobro
+                                </Button>
+                            </div>
+                        ) : (
+                            <div className="overflow-x-auto">
+                                <table className="w-full text-left text-xs">
+                                    <thead>
+                                        <tr className="border-b border-gray-100 text-gray-400 font-bold uppercase tracking-wider text-[10px]">
+                                            <th className="pb-2.5">Concepto</th>
+                                            <th className="pb-2.5">Monto</th>
+                                            <th className="pb-2.5">Ciclo</th>
+                                            <th className="pb-2.5">Día Cobro</th>
+                                            <th className="pb-2.5">Meses</th>
+                                            <th className="pb-2.5">Método</th>
+                                            <th className="pb-2.5">Partidas</th>
+                                            <th className="pb-2.5 text-center">Estado</th>
+                                            <th className="pb-2.5 text-right">Acciones</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-gray-50">
+                                        {chargesList.map((ch) => (
+                                            <tr key={ch.id} className="hover:bg-slate-50/60 transition-colors group">
+                                                <td className="py-3 font-semibold text-gray-900 max-w-xs">
+                                                    <div>{ch.concepto}</div>
+                                                    {ch.notas && (
+                                                        <div className="text-[10px] text-gray-400 italic truncate" title={ch.notas}>
+                                                            📝 {ch.notas}
+                                                        </div>
+                                                    )}
+                                                </td>
+                                                <td className="py-3 font-mono font-bold text-gray-900">
+                                                    <span className={ch.moneda === "DOP" ? "text-blue-700" : "text-emerald-700"}>
+                                                        {ch.moneda === "DOP" ? "RD$" : "$"}{ch.monto.toLocaleString("es-DO", { minimumFractionDigits: 2 })}
+                                                    </span>
+                                                    <span className="text-[10px] text-gray-400 ml-1 font-sans">{ch.moneda}</span>
+                                                </td>
+                                                <td className="py-3">
+                                                    <span className={`inline-block px-2 py-0.5 rounded-lg text-[10px] font-bold uppercase tracking-wide border ${
+                                                        ch.ciclo === "mensual" ? "bg-emerald-50 text-emerald-700 border-emerald-200" :
+                                                        ch.ciclo === "semestral" ? "bg-blue-50 text-blue-700 border-blue-200" :
+                                                        ch.ciclo === "anual" ? "bg-purple-50 text-purple-700 border-purple-200" :
+                                                        ch.ciclo === "trimestral" ? "bg-cyan-50 text-cyan-700 border-cyan-200" :
+                                                        "bg-amber-50 text-amber-700 border-amber-200"
+                                                    }`}>
+                                                        {ch.ciclo}
+                                                    </span>
+                                                </td>
+                                                <td className="py-3 font-medium text-gray-600">
+                                                    Día {ch.diaCobro}
+                                                </td>
+                                                <td className="py-3">
+                                                    {ch.ciclo === "mensual" ? (
+                                                        <span className="text-[11px] text-gray-400">Todos</span>
+                                                    ) : !ch.meses || ch.meses.trim() === "" ? (
+                                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
+                                                            ⚠️ Sin confirmar
+                                                        </span>
+                                                    ) : (
+                                                        <span className="font-semibold text-gray-700 text-[11px]">
+                                                            {formatMonthList(ch.meses)}
+                                                        </span>
+                                                    )}
+                                                </td>
+                                                <td className="py-3">
+                                                    <span className="px-2 py-0.5 bg-gray-100 text-gray-700 rounded-md text-[10px] font-medium capitalize">
+                                                        {ch.metodoPago || "transferencia"}
+                                                    </span>
+                                                </td>
+                                                <td className="py-3 text-[11px] text-gray-500">
+                                                    {(ch.montoColaborador > 0 || ch.montoRenace > 0) ? (
+                                                        <div>
+                                                            <span className="text-violet-700 font-semibold">Colab: ${ch.montoColaborador}</span>
+                                                            <span className="text-gray-300 mx-1">·</span>
+                                                            <span className="text-indigo-700 font-semibold">Renace: ${ch.montoRenace}</span>
+                                                        </div>
+                                                    ) : (
+                                                        <span className="text-gray-400">Sin desglose</span>
+                                                    )}
+                                                </td>
+                                                <td className="py-3 text-center">
+                                                    <span className={`inline-block w-2 h-2 rounded-full ${ch.activo ? "bg-emerald-500" : "bg-gray-300"}`} title={ch.activo ? "Activo" : "Inactivo"}></span>
+                                                </td>
+                                                <td className="py-3 text-right">
+                                                    <div className="flex items-center justify-end gap-1">
+                                                        <Button
+                                                            size="sm"
+                                                            variant="ghost"
+                                                            onClick={() => openEditChargeModal(ch)}
+                                                            className="h-7 w-7 p-0 rounded-lg text-gray-500 hover:text-indigo-600 hover:bg-indigo-50"
+                                                            title="Editar cobro"
+                                                        >
+                                                            <Edit3 size={13} />
+                                                        </Button>
+                                                        <Button
+                                                            size="sm"
+                                                            variant="ghost"
+                                                            onClick={() => setChargeToDelete(ch)}
+                                                            className="h-7 w-7 p-0 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50"
+                                                            title="Eliminar cobro"
+                                                        >
+                                                            <Trash2 size={13} />
+                                                        </Button>
+                                                    </div>
+                                                </td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            </div>
+                        )}
                     </CardContent>
                 </Card>
 
@@ -1490,6 +1823,274 @@ export default function ClientDetailPage() {
                         >
                             {isDeletingService ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
                             Eliminar Definitivamente
+                        </Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
+
+            {/* ── MODAL: AGREGAR O EDITAR COBRO ── */}
+            <Dialog open={isChargeModalOpen} onOpenChange={setIsChargeModalOpen}>
+                <DialogContent className="max-w-md rounded-3xl p-6">
+                    <DialogHeader>
+                        <DialogTitle className="flex items-center gap-2 text-lg font-bold text-gray-900">
+                            <DollarSign className="w-5 h-5 text-indigo-600" />
+                            {editingCharge ? "Editar Cobro" : "Nuevo Cobro"}
+                        </DialogTitle>
+                        <DialogDescription className="text-xs text-gray-500 pt-1">
+                            Configura el concepto, monto, ciclo y método de pago para este cliente.
+                        </DialogDescription>
+                    </DialogHeader>
+
+                    <form onSubmit={handleSaveCharge} className="space-y-3.5 my-2">
+                        <div>
+                            <label className="text-xs font-bold text-gray-700">Concepto *</label>
+                            <Input
+                                required
+                                placeholder="Ej: Servicio de hosting, Soporte semestral, Licencia..."
+                                value={chargeForm.concepto}
+                                onChange={(e) => setChargeForm({ ...chargeForm, concepto: e.target.value })}
+                                className="rounded-xl border-gray-200 text-xs mt-1"
+                            />
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-3">
+                            <div>
+                                <label className="text-xs font-bold text-gray-700">Monto *</label>
+                                <Input
+                                    type="number"
+                                    step="any"
+                                    min="0"
+                                    required
+                                    placeholder="0.00"
+                                    value={chargeForm.monto}
+                                    onChange={(e) => {
+                                        const m = e.target.value;
+                                        const mNum = parseFloat(m) || 0;
+                                        const cNum = parseFloat(chargeForm.montoColaborador) || 0;
+                                        setChargeForm({
+                                            ...chargeForm,
+                                            monto: m,
+                                            montoRenace: String(Math.max(0, mNum - cNum)),
+                                        });
+                                    }}
+                                    className="rounded-xl border-gray-200 text-xs font-bold mt-1"
+                                />
+                            </div>
+                            <div>
+                                <label className="text-xs font-bold text-gray-700">Moneda</label>
+                                <select
+                                    value={chargeForm.moneda}
+                                    onChange={(e) => setChargeForm({ ...chargeForm, moneda: e.target.value as "USD" | "DOP" })}
+                                    className="w-full h-9 rounded-xl border border-gray-200 text-xs px-3 font-semibold mt-1 bg-white"
+                                >
+                                    <option value="DOP">DOP (RD$)</option>
+                                    <option value="USD">USD ($)</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-3">
+                            <div>
+                                <label className="text-xs font-bold text-gray-700">Ciclo</label>
+                                <select
+                                    value={chargeForm.ciclo}
+                                    onChange={(e) => setChargeForm({ ...chargeForm, ciclo: e.target.value as any })}
+                                    className="w-full h-9 rounded-xl border border-gray-200 text-xs px-3 font-semibold mt-1 bg-white"
+                                >
+                                    <option value="mensual">Mensual</option>
+                                    <option value="trimestral">Trimestral</option>
+                                    <option value="semestral">Semestral</option>
+                                    <option value="anual">Anual</option>
+                                    <option value="unico">Único</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label className="text-xs font-bold text-gray-700">Día de Cobro (1-28)</label>
+                                <Input
+                                    type="number"
+                                    min="1"
+                                    max="28"
+                                    value={chargeForm.diaCobro}
+                                    onChange={(e) => setChargeForm({ ...chargeForm, diaCobro: e.target.value })}
+                                    className="rounded-xl border-gray-200 text-xs mt-1"
+                                />
+                            </div>
+                        </div>
+
+                        {/* Meses si no es mensual */}
+                        {chargeForm.ciclo !== "mensual" && (
+                            <div className="p-3 bg-slate-50 border border-slate-200 rounded-2xl space-y-2">
+                                <div className="flex items-center justify-between">
+                                    <label className="text-xs font-bold text-gray-700">Meses de Cobro</label>
+                                    <label className="flex items-center gap-1.5 text-[11px] font-semibold text-amber-700 cursor-pointer">
+                                        <input
+                                            type="checkbox"
+                                            checked={chargeForm.isUnconfirmedMonths}
+                                            onChange={(e) => {
+                                                const checked = e.target.checked;
+                                                setChargeForm({
+                                                    ...chargeForm,
+                                                    isUnconfirmedMonths: checked,
+                                                    meses: checked ? "" : chargeForm.meses,
+                                                    notas: checked && !chargeForm.notas ? "meses sin confirmar" : chargeForm.notas,
+                                                });
+                                            }}
+                                            className="rounded border-gray-300 text-amber-600 h-3.5 w-3.5"
+                                        />
+                                        Sin confirmar
+                                    </label>
+                                </div>
+                                {!chargeForm.isUnconfirmedMonths && (
+                                    <div className="grid grid-cols-6 gap-1.5 pt-1">
+                                        {[
+                                            { m: 1, l: "Ene" }, { m: 2, l: "Feb" }, { m: 3, l: "Mar" }, { m: 4, l: "Abr" },
+                                            { m: 5, l: "May" }, { m: 6, l: "Jun" }, { m: 7, l: "Jul" }, { m: 8, l: "Ago" },
+                                            { m: 9, l: "Sep" }, { m: 10, l: "Oct" }, { m: 11, l: "Nov" }, { m: 12, l: "Dic" }
+                                        ].map(({ m, l }) => {
+                                            const currentMonths = chargeForm.meses.split(",").map(x => x.trim()).filter(Boolean);
+                                            const isSelected = currentMonths.includes(String(m));
+                                            return (
+                                                <button
+                                                    key={m}
+                                                    type="button"
+                                                    onClick={() => {
+                                                        let next: string[];
+                                                        if (isSelected) {
+                                                            next = currentMonths.filter(x => x !== String(m));
+                                                        } else {
+                                                            next = [...currentMonths, String(m)].sort((a, b) => parseInt(a) - parseInt(b));
+                                                        }
+                                                        setChargeForm({ ...chargeForm, meses: next.join(",") });
+                                                    }}
+                                                    className={`py-1 text-[11px] font-bold rounded-lg border text-center transition-all ${
+                                                        isSelected
+                                                            ? "bg-indigo-600 text-white border-indigo-600"
+                                                            : "bg-white text-gray-600 border-gray-200 hover:bg-gray-100"
+                                                    }`}
+                                                >
+                                                    {l}
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+                                )}
+                            </div>
+                        )}
+
+                        <div className="grid grid-cols-2 gap-3">
+                            <div>
+                                <label className="text-xs font-bold text-gray-700">Método de Pago</label>
+                                <select
+                                    value={chargeForm.metodoPago}
+                                    onChange={(e) => setChargeForm({ ...chargeForm, metodoPago: e.target.value as any })}
+                                    className="w-full h-9 rounded-xl border border-gray-200 text-xs px-3 font-semibold mt-1 bg-white"
+                                >
+                                    <option value="transferencia">Transferencia</option>
+                                    <option value="efectivo">Efectivo</option>
+                                    <option value="tarjeta">Tarjeta</option>
+                                    <option value="paypal">PayPal</option>
+                                    <option value="otro">Otro</option>
+                                </select>
+                            </div>
+                            <div className="flex items-center pt-5">
+                                <label className="flex items-center gap-2 text-xs font-bold text-gray-700 cursor-pointer">
+                                    <input
+                                        type="checkbox"
+                                        checked={chargeForm.activo}
+                                        onChange={(e) => setChargeForm({ ...chargeForm, activo: e.target.checked })}
+                                        className="rounded border-gray-300 text-emerald-600 h-4 w-4"
+                                    />
+                                    Cobro Activo
+                                </label>
+                            </div>
+                        </div>
+
+                        {/* Partidas */}
+                        <div className="grid grid-cols-2 gap-3 p-3 bg-gray-50 rounded-2xl border border-gray-200/80">
+                            <div>
+                                <label className="text-[11px] font-semibold text-violet-700">Monto Colaborador</label>
+                                <Input
+                                    type="number"
+                                    step="any"
+                                    min="0"
+                                    value={chargeForm.montoColaborador}
+                                    onChange={(e) => {
+                                        const c = e.target.value;
+                                        const cNum = parseFloat(c) || 0;
+                                        const mNum = parseFloat(chargeForm.monto) || 0;
+                                        setChargeForm({
+                                            ...chargeForm,
+                                            montoColaborador: c,
+                                            montoRenace: String(Math.max(0, mNum - cNum)),
+                                        });
+                                    }}
+                                    className="rounded-xl border-gray-200 text-xs font-semibold mt-1"
+                                />
+                            </div>
+                            <div>
+                                <label className="text-[11px] font-semibold text-indigo-700">Monto Renace</label>
+                                <Input
+                                    type="number"
+                                    step="any"
+                                    min="0"
+                                    value={chargeForm.montoRenace}
+                                    onChange={(e) => setChargeForm({ ...chargeForm, montoRenace: e.target.value })}
+                                    className="rounded-xl border-gray-200 text-xs font-semibold mt-1"
+                                />
+                            </div>
+                        </div>
+
+                        <div>
+                            <label className="text-xs font-bold text-gray-700">Notas</label>
+                            <Input
+                                placeholder="Ej: meses sin confirmar, cobro trimestral anticipado..."
+                                value={chargeForm.notas}
+                                onChange={(e) => setChargeForm({ ...chargeForm, notas: e.target.value })}
+                                className="rounded-xl border-gray-200 text-xs mt-1"
+                            />
+                        </div>
+
+                        <DialogFooter className="gap-2 sm:gap-0 pt-3">
+                            <Button type="button" variant="outline" onClick={() => setIsChargeModalOpen(false)} className="rounded-xl">
+                                Cancelar
+                            </Button>
+                            <Button
+                                type="submit"
+                                disabled={isSubmittingCharge}
+                                className="bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl gap-1.5"
+                            >
+                                {isSubmittingCharge ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+                                {editingCharge ? "Guardar Cambios" : "Crear Cobro"}
+                            </Button>
+                        </DialogFooter>
+                    </form>
+                </DialogContent>
+            </Dialog>
+
+            {/* ── MODAL: CONFIRMAR ELIMINACIÓN DE COBRO ── */}
+            <Dialog open={!!chargeToDelete} onOpenChange={(open) => !open && setChargeToDelete(null)}>
+                <DialogContent className="max-w-md rounded-3xl p-6">
+                    <DialogHeader>
+                        <DialogTitle className="flex items-center gap-2 text-lg font-bold text-red-600">
+                            <AlertTriangle className="w-5 h-5 text-red-600" />
+                            Eliminar Cobro
+                        </DialogTitle>
+                        <DialogDescription className="text-xs text-gray-600 pt-1">
+                            ¿Estás seguro de que deseas eliminar el cobro <span className="font-bold text-gray-900">{chargeToDelete?.concepto}</span> de <span className="font-bold text-gray-900">{chargeToDelete?.moneda === 'DOP' ? 'RD$' : '$'}{chargeToDelete?.monto}</span>?
+                        </DialogDescription>
+                    </DialogHeader>
+
+                    <DialogFooter className="gap-2 sm:gap-0 pt-3">
+                        <Button variant="outline" onClick={() => setChargeToDelete(null)} className="rounded-xl">
+                            Cancelar
+                        </Button>
+                        <Button
+                            onClick={handleConfirmDeleteCharge}
+                            disabled={isDeletingCharge}
+                            className="bg-red-600 hover:bg-red-700 text-white rounded-xl gap-1.5"
+                        >
+                            {isDeletingCharge ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
+                            Eliminar Cobro
                         </Button>
                     </DialogFooter>
                 </DialogContent>
