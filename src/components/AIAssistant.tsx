@@ -1,16 +1,20 @@
 "use client";
 
 import { useState, useRef, useEffect, useCallback, useMemo } from "react";
-import { Send, Loader2, X } from "lucide-react";
+import { ArrowUp, RotateCcw, X } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { ai } from "@/lib/api";
+import { avisaDatosNuevos } from "@/lib/useDatosNuevos";
 import type { Message, MascotState } from "./ai/types";
 import { genId } from "./ai/types";
 import { parseRichBlocks, detectMascotAnimation, suggestionsForPath, stripRichBlocks } from "./ai/parse";
 import { MessageBlocks } from "./ai/blocks";
 import { ConeMascot } from "./ai/mascot";
+import { Pensando } from "./ai/respuesta";
 
 const HISTORY_KEY = "rnv_ai_history";
+const CONTEXT_KEY = "rnv_ai_contexto";
+const REPASO_KEY = "rnv_ai_repaso";
 const HISTORY_LIMIT = 12;
 const HISTORY_TO_API = 8;
 
@@ -18,9 +22,11 @@ const WELCOME: Message = {
     id: "welcome",
     role: "assistant",
     content:
-        "¡Hola! Soy tu asistente personal **RNV** con **control total**: clientes, colaboradores, partidas y comisiones, VPS, servicios, finanzas, Odoo y control de herramientas macOS.\n\nPuedes pedirme métricas de colaboradores, consultar splits de facturación o pedirme que abra herramientas de tu Mac.\n\n:::quick-actions\n¿Cuántos colaboradores hay?\nVer partidas asignadas\nAbrir Pizarra\nClientes morosos\n¿Qué tengo pendiente?\n:::",
+        "¡Hola! ¿Qué necesita?\n\n:::quick-actions\n¿Quién me debe?\n¿Qué está caído?\nPróximos cobros\n¿Cuánto se vendió hoy?\n¿Qué está por aprobar?\n:::",
     timestamp: new Date(),
 };
+
+const BOTON_CABEZA = "grid h-9 w-9 place-items-center rounded-full text-violet-200/80 transition hover:bg-white/10 hover:text-white";
 
 export default function AIAssistant({ isWidget = false }: { isWidget?: boolean }) {
     const [isOpen, setIsOpen] = useState(false);
@@ -30,6 +36,7 @@ export default function AIAssistant({ isWidget = false }: { isWidget?: boolean }
     const [mascotState, setMascotState] = useState<MascotState>("idle");
     const [isHydrated, setIsHydrated] = useState(false);
     const [historyIndex, setHistoryIndex] = useState(-1);
+    const [nuevoId, setNuevoId] = useState<string | null>(null); // solo la respuesta recién llegada se anima
     const [lastError, setLastError] = useState<string | null>(null);
     const [pos, setPos] = useState({ x: 0, y: 0 });
     const [dragging, setDragging] = useState(false);
@@ -40,6 +47,8 @@ export default function AIAssistant({ isWidget = false }: { isWidget?: boolean }
     const scrollRef = useRef<HTMLDivElement>(null);
     const messagesRef = useRef(messages);
     messagesRef.current = messages;
+    // Lo que el asistente recuerda: el pedido a medias y de quién se habla
+    const contexto = useRef<unknown>({});
 
     useEffect(() => {
         if (isWidget) {
@@ -51,11 +60,18 @@ export default function AIAssistant({ isWidget = false }: { isWidget?: boolean }
     }, [isWidget]);
 
     useEffect(() => {
-        scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
-    }, [messages]);
+        // Si la respuesta no cabe entera, se empieza a leer por arriba
+        const caja = scrollRef.current;
+        if (!caja) return;
+        const ultimo = caja.lastElementChild as HTMLElement | null;
+        const alto = ultimo && ultimo.offsetHeight > caja.clientHeight;
+        caja.scrollTo({ top: alto ? ultimo.offsetTop - 12 : caja.scrollHeight, behavior: "smooth" });
+    }, [messages, isLoading, isOpen]);
 
     useEffect(() => {
-        if (isOpen) setTimeout(() => inputRef.current?.focus(), 100);
+        if (!isOpen) setNuevoId(null);
+        // En el teléfono no: taparía media pantalla con el teclado
+        else if (window.matchMedia("(pointer: fine)").matches) setTimeout(() => inputRef.current?.focus(), 100);
     }, [isOpen]);
 
     useEffect(() => {
@@ -69,6 +85,7 @@ export default function AIAssistant({ isWidget = false }: { isWidget?: boolean }
 
     useEffect(() => {
         try {
+            contexto.current = JSON.parse(localStorage.getItem(CONTEXT_KEY) || "{}");
             const saved = localStorage.getItem(HISTORY_KEY);
             if (saved) {
                 const parsed = JSON.parse(saved) as Message[];
@@ -83,7 +100,7 @@ export default function AIAssistant({ isWidget = false }: { isWidget?: boolean }
 
     useEffect(() => {
         if (isHydrated && messages.length === 0) {
-            setMessages([{ ...WELCOME, id: genId(), timestamp: new Date() }]);
+            setMessages([{ ...WELCOME, content: `¡Hola! ¿Qué necesita?\n\n:::quick-actions\n${suggestionsForPath(window.location.pathname).join("\n")}\nCambia la cuota de un cliente\n:::`, id: genId(), timestamp: new Date() }]);
         }
     }, [isHydrated, messages.length]);
 
@@ -95,10 +112,12 @@ export default function AIAssistant({ isWidget = false }: { isWidget?: boolean }
 
     const wipeMemory = useCallback(() => {
         localStorage.removeItem(HISTORY_KEY);
+        localStorage.removeItem(CONTEXT_KEY);
+        contexto.current = {};
         setMessages([{
             id: genId(),
             role: "assistant",
-            content: "Memoria borrada. ¿En qué te ayudo?",
+            content: "Empezamos de nuevo. ¿En qué le ayudo?",
             timestamp: new Date(),
         }]);
     }, []);
@@ -188,7 +207,7 @@ export default function AIAssistant({ isWidget = false }: { isWidget?: boolean }
         const text = overrideMessage || input.trim();
         if (!text || isLoading) return;
 
-        const userMessage: Message = { id: genId(), role: "user", content: text, timestamp: new Date() };
+        const userMessage: Message = { id: genId(), role: "user", content: text.startsWith("Sí, confirmo:") ? "Sí, confirmo" : text, timestamp: new Date() };
         setMessages((prev) => [...prev, userMessage]);
         if (!overrideMessage) setInput("");
         setIsLoading(true);
@@ -205,13 +224,18 @@ export default function AIAssistant({ isWidget = false }: { isWidget?: boolean }
                 }))
                 .filter((m) => m.content.length > 0);
 
-            const data = await ai.chat(text, history, window.location.pathname);
+            const data = await ai.chat(text, history, window.location.pathname, contexto.current);
+            contexto.current = data.contexto ?? {};
+            localStorage.setItem(CONTEXT_KEY, JSON.stringify(contexto.current));
+            if (data.cambio) avisaDatosNuevos();
 
             const anim = detectMascotAnimation(data.response);
             setMascotState(anim || "success");
 
+            const id = genId();
+            setNuevoId(id);
             setMessages((prev) => [...prev, {
-                id: genId(),
+                id,
                 role: "assistant",
                 content: data.response,
                 timestamp: new Date(),
@@ -221,20 +245,43 @@ export default function AIAssistant({ isWidget = false }: { isWidget?: boolean }
             setMascotState("error");
             setLastError(text);
             const msg = error instanceof Error ? error.message : "Error desconocido";
-            let errorMsg = `❌ ${msg}. Intenta de nuevo.`;
+            let errorMsg = `❌ ${msg.replace(/\.$/, "")}. Pruebe otra vez.`;
             if (msg.includes("429") || msg.includes("Quota")) {
-                errorMsg = "⚠️ **Servicio saturado** — Espera un momento e inténtalo de nuevo.";
+                errorMsg = "⚠️ El asistente está ocupado. Espere un momento y pruebe otra vez.";
             }
-            if (msg.includes("403") || msg.includes("GEMINI_API_KEY")) {
-                errorMsg = "⚠️ **Asistente no configurado** — Configura `GEMINI_API_KEY` en el servidor.";
+            if (msg.includes("403") || msg.includes("ermisos")) {
+                errorMsg = "⚠️ Su sesión no tiene permiso para usar el asistente.";
             }
-            errorMsg += "\n\n:::action-buttons\n🔄 Reintentar\n:::";
+            errorMsg += "\n\n:::quick-actions\nReintentar\n:::";
             setMessages((prev) => [...prev, { id: genId(), role: "assistant", content: errorMsg, timestamp: new Date() }]);
         } finally {
             setIsLoading(false);
             setTimeout(() => setMascotState("idle"), 2500);
         }
     }, [input, isLoading, isOpen]);
+
+    // La primera vez que entra en el día, saluda con lo que hay por cobrar. No envía ni cambia nada.
+    useEffect(() => {
+        if (!isHydrated) return;
+        const hoy = new Date().toLocaleDateString("en-CA", { timeZone: "America/Santo_Domingo" });
+        if (localStorage.getItem(REPASO_KEY) === hoy) return;
+        const t = setTimeout(async () => {
+            if (localStorage.getItem(REPASO_KEY) === hoy) return;
+            try {
+                const data = await ai.chat("Repaso de hoy", [], window.location.pathname, contexto.current);
+                localStorage.setItem(REPASO_KEY, hoy);
+                contexto.current = data.contexto ?? {};
+                localStorage.setItem(CONTEXT_KEY, JSON.stringify(contexto.current));
+                const id = genId();
+                setNuevoId(id);
+                setMessages((prev) => [...(prev.length === 1 ? [] : prev), { id, role: "assistant", content: data.response, timestamp: new Date() }]);
+                if (data.response.includes("Vamos uno por uno")) setIsOpen(true);
+            } catch {
+                /* sin sesión o sin permiso: no hay saludo */
+            }
+        }, 1500);
+        return () => clearTimeout(t);
+    }, [isHydrated]);
 
     const userMessages = useMemo(
         () => messages.filter((m) => m.role === "user").map((m) => m.content),
@@ -261,55 +308,39 @@ export default function AIAssistant({ isWidget = false }: { isWidget?: boolean }
     };
 
     const handleAction = useCallback((cmd: string) => {
-        if (cmd === "🔄 Reintentar" && lastError) {
+        if (cmd === "Reintentar" && lastError) {
             sendMessage(lastError);
             setLastError(null);
-        } else if (cmd !== "Cancelar") {
+        } else {
             sendMessage(cmd);
         }
     }, [sendMessage, lastError]);
 
-    const contextualSuggestions = useMemo(() => {
-        if (typeof window === "undefined") return [];
-        return suggestionsForPath(window.location.pathname);
-    }, [isOpen]);
-
-    const lastExchange = useMemo(() => {
-        if (messages.length <= 3) return messages;
-        return messages.slice(-3);
-    }, [messages]);
-
-    const renderMessage = (msg: Message) => {
+    const renderMessage = (msg: Message, i: number, todos: Message[]) => {
         if (msg.role === "user") {
             return (
                 <motion.div
                     key={msg.id}
-                    initial={{ opacity: 0, x: 10, scale: 0.9 }}
-                    animate={{ opacity: 1, x: 0, scale: 1 }}
-                    className="flex justify-end mb-2"
+                    initial={{ opacity: 0, y: 14, scale: 0.96 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    transition={{ duration: 0.24, ease: [0.2, 0.7, 0.2, 1] }}
+                    className="flex origin-bottom-right justify-end"
                 >
-                    <div className="max-w-[85%] bg-gradient-to-br from-violet-500/80 to-fuchsia-600/70 text-white
-                                    rounded-2xl rounded-br-sm px-3 py-2 text-sm shadow-lg">
+                    <div className="max-w-[85%] break-words rounded-2xl rounded-br-md bg-violet-600 px-3.5 py-2 text-sm leading-relaxed text-white">
                         {msg.content}
                     </div>
                 </motion.div>
             );
         }
-
         return (
-            <motion.div
-                key={msg.id}
-                initial={{ opacity: 0, y: 10, scale: 0.95 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                transition={{ type: "spring", damping: 20, stiffness: 200 }}
-                className="mb-3 p-4 rounded-3xl rounded-bl-sm bg-[#12111c]/95 border border-violet-500/30 shadow-2xl max-w-sm"
-            >
+            <div key={msg.id} className={msg.id === nuevoId ? "ia-nace" : undefined}>
                 <MessageBlocks
+                    activo={i === todos.length - 1 && !isLoading}
                     blocks={parseRichBlocks(msg.content)}
                     executedFunctions={msg.executedFunctions}
                     onAction={handleAction}
                 />
-            </motion.div>
+            </div>
         );
     };
 
@@ -330,18 +361,21 @@ export default function AIAssistant({ isWidget = false }: { isWidget?: boolean }
         }
         const isNearBottom = pos.y > window.innerHeight * 0.5;
         const isNearRight = pos.x > window.innerWidth * 0.5;
+        const esTelefono = window.innerWidth < 640;
         return {
             position: "fixed" as const,
             ...(isNearBottom
                 ? { bottom: window.innerHeight - pos.y + 10 }
                 : { top: pos.y + 68 }),
-            ...(isNearRight
+            ...(esTelefono
+                ? { right: 12, maxWidth: "calc(100vw - 24px)" }
+                : isNearRight
                 ? { right: window.innerWidth - pos.x - 32 }
                 : { left: pos.x - 10 }),
             zIndex: 59,
             display: "flex",
             flexDirection: "column" as const,
-            alignItems: isNearRight ? ("flex-end" as const) : ("flex-start" as const),
+            alignItems: esTelefono || isNearRight ? ("flex-end" as const) : ("flex-start" as const),
         };
     }, [pos, isWidget]);
 
@@ -359,6 +393,7 @@ export default function AIAssistant({ isWidget = false }: { isWidget?: boolean }
         }
         return {
             position: "fixed" as const,
+            visibility: pos.x || pos.y ? ("visible" as const) : ("hidden" as const), // hasta saber su sitio
             left: pos.x,
             top: pos.y,
             zIndex: 61,
@@ -384,7 +419,7 @@ export default function AIAssistant({ isWidget = false }: { isWidget?: boolean }
                            bg-gradient-to-br from-[#20153d] via-[#331c63] to-[#130b29]
                            border-2 border-violet-400/50
                            shadow-[0_6px_25px_rgba(139,92,246,0.4)]
-                           transition-all duration-200 hover:border-violet-300 hover:shadow-[0_8px_32px_rgba(139,92,246,0.65)]
+                           transition-[transform,border-color,box-shadow] duration-200 hover:border-violet-300 hover:shadow-[0_8px_32px_rgba(139,92,246,0.65)]
                            ${dragging ? "scale-110 ring-2 ring-violet-400" : "hover:scale-105 active:scale-95"}`}
                 title={isWidget ? "Arrastra para mover por tu pantalla • Toca para abrir/cerrar" : "Arrastra para mover • Toca para abrir"}
             >
@@ -394,100 +429,58 @@ export default function AIAssistant({ isWidget = false }: { isWidget?: boolean }
             <AnimatePresence>
                 {isOpen && (
                     <motion.div
-                        initial={{ opacity: 0, scale: 0.85, y: 30 }}
+                        initial={{ opacity: 0, scale: 0.94, y: 16 }}
                         animate={{ opacity: 1, scale: 1, y: 0 }}
-                        exit={{ opacity: 0, scale: 0.85, y: 30 }}
-                        transition={{ type: "spring", damping: 18, stiffness: 200 }}
-                        style={bubbleStyle}
-                        className="gap-2"
+                        exit={{ opacity: 0, scale: 0.96, y: 10, transition: { duration: 0.14 } }}
+                        transition={{ duration: 0.26, ease: [0.2, 0.7, 0.2, 1] }}
+                        style={{ ...bubbleStyle, transformOrigin: "bottom right" }}
                     >
-                        {/* Header sutil de arrastre para el widget flotante */}
-                        {isWidget && (
-                            <div
-                                data-tauri-drag-region
-                                onMouseDown={handleWidgetDrag}
-                                className="flex items-center justify-between w-[320px] px-3.5 py-2 mb-1 rounded-2xl bg-[#12111c]/95 border border-violet-500/35 text-xs text-violet-200 cursor-grab active:cursor-grabbing select-none shadow-2xl"
+                        <section
+                            aria-label="Asistente de RNV"
+                            className={`flex w-[min(calc(100vw-24px),400px)] flex-col overflow-hidden rounded-3xl bg-[#15121f] shadow-[0_24px_60px_-12px_rgba(24,12,60,0.55)] ring-1 ring-white/10
+                                        ${isWidget ? "max-h-[calc(100vh-110px)]" : "max-h-[min(70vh,620px)]"}`}
+                        >
+                            <header
+                                {...(isWidget ? { "data-tauri-drag-region": true, onMouseDown: handleWidgetDrag } : {})}
+                                className={`flex items-center gap-1 py-2 pl-4 pr-2 ${isWidget ? "cursor-grab select-none active:cursor-grabbing" : ""}`}
                             >
-                                <span data-tauri-drag-region className="flex items-center gap-1.5 text-[11px] font-bold tracking-wide text-white">
-                                    <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                                    RNV Assistant
-                                </span>
-                                <div className="flex items-center gap-2">
-                                    <span data-tauri-drag-region className="text-[10px] text-violet-300/60 font-mono">Arrastra para mover</span>
+                                <h2 className="mr-auto text-sm font-semibold text-white">Asistente</h2>
+                                <button type="button" onClick={wipeMemory} title="Empezar de nuevo" aria-label="Empezar de nuevo" className={BOTON_CABEZA}>
+                                    <RotateCcw className="h-4 w-4" />
+                                </button>
+                                <button type="button" onClick={isWidget ? handleCloseWidget : () => setIsOpen(false)} title="Cerrar" aria-label="Cerrar" className={BOTON_CABEZA}>
+                                    <X className="h-4 w-4" />
+                                </button>
+                            </header>
+
+                            <div ref={scrollRef} role="log" className="relative min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 pb-4 pt-1 [color-scheme:dark] [scrollbar-color:#4b4170_transparent] [scrollbar-width:thin]">
+                                {messages.slice(-HISTORY_LIMIT).map(renderMessage)}
+                                {isLoading && <div className="ia-nace"><Pensando /></div>}
+                            </div>
+
+                            <div className="p-2.5 pt-0">
+                                <div className="flex items-center gap-1.5 rounded-2xl bg-white/[0.07] p-1.5 ring-1 ring-transparent transition focus-within:bg-white/[0.1] focus-within:ring-violet-400/60">
+                                    <input
+                                        ref={inputRef}
+                                        type="text"
+                                        value={input}
+                                        onChange={(e) => setInput(e.target.value)}
+                                        onKeyDown={handleKeyDown}
+                                        aria-label="Escríbale al asistente"
+                                        placeholder="Pregunte o pida un cambio"
+                                        className="min-w-0 flex-1 bg-transparent px-2.5 py-2 text-base text-white placeholder:text-violet-200/60 focus:outline-none sm:text-sm"
+                                    />
                                     <button
-                                        type="button"
-                                        onClick={handleCloseWidget}
-                                        title="Ocultar (Esc)"
-                                        className="p-1 rounded-full text-violet-400 hover:text-white hover:bg-white/10 transition-colors"
+                                        onClick={() => sendMessage()}
+                                        disabled={!input.trim() || isLoading}
+                                        aria-label="Enviar"
+                                        className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-violet-500 text-white transition hover:bg-violet-400 active:scale-95 disabled:bg-white/10 disabled:text-violet-200/50"
                                     >
-                                        <X className="w-3.5 h-3.5" />
+                                        <ArrowUp className="h-5 w-5" />
                                     </button>
                                 </div>
                             </div>
-                        )}
-
-                        <div ref={scrollRef} className="max-h-[50vh] overflow-y-auto">
-                            {lastExchange.slice(-2).map(renderMessage)}
-                        </div>
-
-                        {isLoading && (
-                            <motion.div
-                                initial={{ opacity: 0 }}
-                                animate={{ opacity: 1 }}
-                                className="flex items-center gap-2 px-4 py-2 rounded-2xl bg-[#12111c]/95 text-cyan-300 text-xs border border-cyan-500/30 shadow-2xl mb-2"
-                            >
-                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                Pensando...
-                            </motion.div>
-                        )}
-
-                        {messages.length <= 2 && contextualSuggestions.length > 0 && (
-                            <div className="flex flex-wrap gap-1.5 w-[320px] mb-1">
-                                {contextualSuggestions.map((s) => (
-                                    <button
-                                        key={s}
-                                        onClick={() => sendMessage(s)}
-                                        className="px-3 py-1 text-[11px] rounded-full bg-violet-500/20 text-violet-300 hover:bg-violet-500/40 border border-violet-400/20 transition-all"
-                                    >
-                                        {s}
-                                    </button>
-                                ))}
-                            </div>
-                        )}
-
-                        <div className="flex gap-2 w-[320px] bg-[#12111c]/95 p-1.5 rounded-full border border-violet-400/35 shadow-2xl">
-                            <input
-                                ref={inputRef}
-                                type="text"
-                                value={input}
-                                onChange={(e) => setInput(e.target.value)}
-                                onKeyDown={handleKeyDown}
-                                placeholder="Pregunta o da una orden..."
-                                disabled={isLoading}
-                                className="flex-1 px-4 py-2 bg-transparent text-violet-100 rounded-full
-                                           focus:outline-none placeholder:text-violet-300/60 text-sm font-medium"
-                            />
-                            <button
-                                onClick={() => sendMessage()}
-                                disabled={!input.trim() || isLoading}
-                                className="bg-gradient-to-br from-violet-500 to-fuchsia-600 text-white p-2.5
-                                           rounded-full hover:from-violet-400 hover:to-fuchsia-500
-                                           disabled:opacity-30 disabled:cursor-not-allowed transition-all
-                                           shadow-[0_0_12px_rgba(139,92,246,0.4)]"
-                            >
-                                {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-                            </button>
-                        </div>
-                        <div className="flex items-center gap-2 mt-1">
-                            <button
-                                onClick={wipeMemory}
-                                title="Borrar memoria"
-                                className="p-1.5 rounded-full bg-gray-500/20 text-gray-400 hover:bg-red-500/20 hover:text-red-400 transition-all hover:scale-110 text-xs"
-                            >
-                                🧹
-                            </button>
-                            <span className="text-[10px] text-violet-400/50 ml-auto">↑↓ historial</span>
-                        </div>
+                        </section>
                     </motion.div>
                 )}
             </AnimatePresence>

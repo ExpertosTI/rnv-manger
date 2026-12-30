@@ -67,6 +67,7 @@ func main() {
 	// Background goroutines
 	go scheduler.StartMonitorScheduler(db, cfg)
 	go scheduler.StartServiceMonitorScheduler(db, cfg)
+	go scheduler.StartOdooWatch(db, cfg)
 	go scheduler.StartCleanupScheduler(db)
 	go scheduler.StartBillingScheduler(db, cfg)
 	go scheduler.StartTaskScheduler(db, cfg)
@@ -98,9 +99,8 @@ func main() {
 		api.POST("/auth/verify-otp", authHandler.VerifyOTP(db, cfg))
 		api.GET("/health", healthHandler.Check(db))
 		api.GET("/services/import", servicesHandler.Import(db))
-		// Evolution API Webhook for WhatsApp AI Assistant & Scheduling
-		api.POST("/whatsapp/webhook", whatsappHandler.EvolutionWebhook(db, cfg))
-		api.POST("/webhook/evolution", whatsappHandler.EvolutionWebhook(db, cfg))
+		// Mensajes de WhatsApp de la persona dueña: con clave y solo de números autorizados
+		api.POST("/whatsapp/entrante", whatsappHandler.Entrante(db, cfg))
 
 		// Affiliates Public Registration & Token Verification
 		api.GET("/affiliates/invite-info", affiliatesHandler.GetInviteInfo(db))
@@ -109,7 +109,7 @@ func main() {
 
 	// ─── Protected routes ─────────────────────────────────────────────
 	auth := api.Group("")
-	auth.Use(middleware.RequireAuth(cfg.JWTSecret))
+	auth.Use(middleware.RequireAuth(cfg.JWTSecret), middleware.Permisos(db))
 	{
 		// Auth
 		auth.GET("/auth/me", authHandler.Me(db))
@@ -208,7 +208,7 @@ func main() {
 
 		// Users (superadmin only for some ops)
 		auth.GET("/users", usersHandler.List(db))
-		auth.POST("/users", usersHandler.Create(db))
+		auth.POST("/users", middleware.RequireRole("superadmin"), usersHandler.Create(db))
 		auth.DELETE("/users/:id", middleware.RequireRole("superadmin"), usersHandler.Delete(db))
 
 		// Notifications
@@ -276,7 +276,8 @@ func main() {
 		auth.POST("/whatsapp/notify", middleware.RequireRole("superadmin", "admin"), whatsappHandler.NotifyService(db, cfg))
 
 		// AI Assistant
-		auth.POST("/ai/chat", aiHandler.Chat(db, cfg))
+		auth.POST("/mcp", aiHandler.MCP(db, cfg))
+		auth.POST("/ai/chat", middleware.RequireRole("superadmin", "admin"), aiHandler.Chat(db, cfg))
 	}
 
 	log.Printf("[RNV Go API] Starting on :%s (mode: %s)", cfg.Port, cfg.GinMode)

@@ -14,7 +14,13 @@ import (
 func List(db *gorm.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var svcs []models.Service
-		db.Preload("VPS").Preload("Client").Order("created_at desc").Find(&svcs)
+		q := db.Preload("Client").Order("created_at desc")
+		if id := middleware.Colaborador(c); id != "" {
+			q = q.Where("client_id IN (?)", middleware.SusClientes(db, id)) // sin datos del servidor
+		} else {
+			q = q.Preload("VPS")
+		}
+		q.Find(&svcs)
 		c.JSON(http.StatusOK, gin.H{"success": true, "data": svcs, "count": len(svcs)})
 	}
 }
@@ -49,6 +55,13 @@ func Get(db *gorm.DB) gin.HandlerFunc {
 		if err := db.Preload("VPS").Preload("Client").First(&svc, "id = ?", id).Error; err != nil {
 			c.JSON(http.StatusNotFound, gin.H{"success": false, "error": "Servicio no encontrado"})
 			return
+		}
+		if id := middleware.Colaborador(c); id != "" {
+			if svc.ClientID == nil || !middleware.EsSuCliente(db, id, *svc.ClientID) {
+				c.JSON(http.StatusForbidden, gin.H{"success": false, "error": "No tiene acceso a este servicio"})
+				return
+			}
+			svc.VPS = nil
 		}
 		c.JSON(http.StatusOK, gin.H{"success": true, "data": svc})
 	}

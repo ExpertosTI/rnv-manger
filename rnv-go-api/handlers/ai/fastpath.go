@@ -9,7 +9,7 @@ import (
 )
 
 // tryFastPath ejecuta acciones directas sin Gemini (útil si la API está saturada).
-func tryFastPath(db *gorm.DB, cfg *config.Config, message string) (string, []executedFunction, bool) {
+func tryFastPath(db *gorm.DB, cfg *config.Config, message string, external bool) (string, []executedFunction, bool) {
 	msg := normalizeMsg(message)
 	if msg == "" {
 		return "", nil, false
@@ -21,12 +21,16 @@ func tryFastPath(db *gorm.DB, cfg *config.Config, message string) (string, []exe
 			return "¿A qué cliente le aviso la falta de pago? Ejemplo: *notifícale a Coca que tiene que pagar*", nil, true
 		}
 		executor := newToolExecutor(db, cfg)
+		executor.external = external
 		args := map[string]interface{}{"channel": "whatsapp", "clientName": name}
 		exec := executor.execute("rnv_billing_remind", args)
 		res := asToolResultMap(exec.Result)
 		if success, _ := res["success"].(bool); success {
 			out, _ := res["message"].(string)
 			return "✅ " + out + "\n_WhatsApp 849 → teléfono del cliente._", []executedFunction{exec}, true
+		}
+		if q, _ := res["pregunta"].(string); q != "" {
+			return q, []executedFunction{exec}, true
 		}
 		errMsg, _ := res["error"].(string)
 		if errMsg == "" {

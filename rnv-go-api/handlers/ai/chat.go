@@ -2,12 +2,17 @@ package ai
 
 import (
 	"fmt"
+	"log"
 	"net/http"
+	"os"
 	"regexp"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/renace/rnv-go-api/config"
+	"github.com/renace/rnv-go-api/middleware"
 	"github.com/renace/rnv-go-api/models"
 	"gorm.io/gorm"
 )
@@ -23,13 +28,25 @@ type chatRequest struct {
 	Message string        `json:"message"`
 	History []ChatMessage `json:"history"`
 	URL     string        `json:"url"`
+	// Lo que el asistente recuerda de la conversación; lo devuelve la pantalla en cada mensaje
+	Contexto Hilo `json:"contexto"`
+
+	actor, ip *string
+	external  bool // viene del webhook de WhatsApp: no puede preparar ni aprobar envíos
+}
+
+// Una llave rechazada no se vuelve a probar en cada mensaje.
+var geminiDescansa atomic.Int64
+
+func geminiSirve(cfg *config.Config) bool {
+	return cfg.GeminiAPIKey != "" && time.Now().Unix() > geminiDescansa.Load()
 }
 
 var entityPathRe = regexp.MustCompile(`^/(clients|vps|services)/([a-zA-Z0-9_-]+)`)
 
 func Chat(db *gorm.DB, cfg *config.Config) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if cfg.GeminiAPIKey == "" {
+		if cfg.GeminiAPIKey == "" && os.Getenv("RNV_CEREBRO_URL") == "" {
 			c.JSON(http.StatusForbidden, gin.H{
 				"success": false,
 				"error":   "GEMINI_API_KEY no configurada. Añádela al .env del servidor.",
@@ -52,7 +69,15 @@ func Chat(db *gorm.DB, cfg *config.Config) gin.HandlerFunc {
 			req.History = req.History[len(req.History)-8:]
 		}
 
-		response, executed, err := runChat(db, cfg, req)
+		req.actor, req.ip = middleware.GetActorEmail(c), middleware.GetClientIP(c)
+		if req.actor == nil {
+			if n, _ := c.Get("username"); n != nil {
+				if v, _ := n.(string); v != "" {
+					req.actor = &v
+				}
+			}
+		}
+		response, executed, sigue, err := runChat(db, cfg, req)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"success": false, "error": err.Error()})
 			return
@@ -62,18 +87,60 @@ func Chat(db *gorm.DB, cfg *config.Config) gin.HandlerFunc {
 			"success":           true,
 			"response":          response,
 			"executedFunctions": executed,
+			"contexto":          sigue,
+			"cambio":            strings.HasPrefix(response, "✅ "),
 		})
 	}
 }
 
-func runChat(db *gorm.DB, cfg *config.Config, req chatRequest) (string, []executedFunction, error) {
-	// Ruta rápida: WhatsApp/reportes sin depender de Gemini
-	if response, executed, ok := tryFastPath(db, cfg, req.Message); ok {
-		return response, executed, nil
+func runChat(db *gorm.DB, cfg *config.Config, req chatRequest) (string, []executedFunction, Hilo, error) {
+	h := req.Contexto
+	limpio := Hilo{Cliente: h.Cliente, Repaso: h.Repaso, Vistos: h.Vistos}
+	corto := pelado(req.Message)
+	// Aprobación de algo ya preparado: solo desde el panel, nunca por el webhook
+	if !req.external {
+		if response, ok := tryAprobacion(req.Message); ok {
+			response, sigue := trasConfirmar(db, h, limpio, response)
+			return response, nil, sigue, nil
+		}
+		if h.Codigo != "" && siRe.MatchString(corto) {
+			response, sigue := trasConfirmar(db, h, limpio, apruebaCodigo(h.Codigo))
+			return response, nil, sigue, nil
+		}
+		if response, hecho, sigue, ok := repaso(db, cfg, req); ok {
+			return response, hecho, sigue, nil
+		}
+	}
+	if noRe.MatchString(corto) && (h.abierto() || strings.HasPrefix(corto, "cancel")) {
+		descarta(h.Codigo)
+		return "Listo, lo dejamos así. No cambié nada.", nil, limpio, nil
+	}
+	if siRe.MatchString(corto) && !h.abierto() {
+		return "No tengo nada esperando su respuesta. ¿Qué necesita?" + botones(loDeSiempre...), nil, limpio, nil
+	}
+	if response, ok := identidad(req.Message); ok {
+		return response, nil, h, nil
+	}
+
+	// El motor propio va primero. Gemini solo ayuda con lo que el propio no sabe, y si su llave sirve.
+	texto, hecho, sigue, entendido, lerr := runLocal(db, cfg, req)
+	if lerr != nil {
+		log.Printf("[AI] motor propio: %v", lerr)
+		// Sin motor, lo de avisar un cobro se entiende por las palabras
+		if response, executed, ok := tryFastPath(db, cfg, req.Message, req.external); ok {
+			return response, executed, limpio, nil
+		}
+	}
+	if entendido || (lerr == nil && !geminiSirve(cfg)) {
+		return texto, hecho, sigue, nil
+	}
+	if !geminiSirve(cfg) {
+		return "", nil, h, fmt.Errorf("El asistente está ocupado. Espere un minuto y pruebe otra vez.")
 	}
 
 	gemini := newGeminiClient(cfg.GeminiAPIKey, cfg.GeminiModel)
 	executor := newToolExecutor(db, cfg)
+	executor.external = req.external
 
 	contents := buildContents(req)
 	tools := []geminiTool{{FunctionDeclarations: toolDeclarations()}}
@@ -97,7 +164,13 @@ func runChat(db *gorm.DB, cfg *config.Config, req chatRequest) (string, []execut
 
 		resp, err := gemini.generate(genReq)
 		if err != nil {
-			return "", allExecuted, fmt.Errorf("%s", friendlyGeminiError(err))
+			if !isRetryableGeminiErr(err) {
+				geminiDescansa.Store(time.Now().Add(6 * time.Hour).Unix())
+			}
+			if len(allExecuted) == 0 && lerr == nil {
+				return texto, hecho, limpio, nil
+			}
+			return "", allExecuted, h, fmt.Errorf("%s", friendlyGeminiError(err))
 		}
 
 		candidate := resp.Candidates[0].Content
@@ -106,9 +179,9 @@ func runChat(db *gorm.DB, cfg *config.Config, req chatRequest) (string, []execut
 		if len(calls) == 0 {
 			text := extractText(candidate)
 			if text == "" {
-				text = "Listo. ¿En qué más puedo ayudarte?"
+				text = "Listo. ¿En qué más le ayudo?"
 			}
-			return text, allExecuted, nil
+			return text, allExecuted, limpio, nil
 		}
 
 		contents = append(contents, candidate)
@@ -128,13 +201,33 @@ func runChat(db *gorm.DB, cfg *config.Config, req chatRequest) (string, []execut
 			})
 		}
 
+		// Hay envíos esperando aprobación: se pregunta tal cual, sin que el modelo lo reescriba
+		if q := preguntasPendientes(allExecuted); q != "" {
+			return q, allExecuted, limpio, nil
+		}
+
 		contents = append(contents, geminiContent{
 			Role:  "user",
 			Parts: responseParts,
 		})
 	}
 
-	return "He ejecutado varias operaciones. ¿Necesitas algo más?", allExecuted, nil
+	return "He ejecutado varias operaciones. ¿Necesita algo más?", allExecuted, limpio, nil
+}
+
+// trasConfirmar sigue con el repaso, o deja la conversación en el cliente que se acaba de crear.
+func trasConfirmar(db *gorm.DB, h, limpio Hilo, hecho string) (string, Hilo) {
+	if h.Repaso && db != nil {
+		return sigueRepaso(db, h, hecho)
+	}
+	if h.Hacer != "crear_cliente" || db == nil {
+		return hecho, limpio
+	}
+	var c models.Client
+	if db.Where("name = ?", h.Nombre).Order("created_at desc").First(&c).Error == nil {
+		limpio.Cliente = c.ID
+	}
+	return hecho, limpio
 }
 
 func buildContents(req chatRequest) []geminiContent {
@@ -240,11 +333,23 @@ func pageContext(db *gorm.DB, url string) string {
 }
 
 // ProcessChatMessage allows other packages (e.g. WhatsApp webhook) to process AI messages directly
-func ProcessChatMessage(db *gorm.DB, cfg *config.Config, message string, history []ChatMessage, url string) (string, []executedFunction, error) {
-	return runChat(db, cfg, chatRequest{
-		Message: message,
-		History: history,
-		URL:     url,
+func ProcessChatMessage(db *gorm.DB, cfg *config.Config, message string, history []ChatMessage, url string, hilo Hilo) (string, []executedFunction, Hilo, error) {
+	texto, hecho, sigue, err := runChat(db, cfg, chatRequest{
+		Message:  message,
+		History:  history,
+		URL:      url,
+		Contexto: hilo,
+
+		external: true,
 	})
+	return paraWhatsApp(texto), hecho, sigue, err
 }
 
+var bloqueRe = regexp.MustCompile(`:::[\w][\w-]*\n([\s\S]*?)\n?:::`)
+
+// paraWhatsApp pasa los botones a una lista: en el teléfono no hay dónde tocarlos.
+func paraWhatsApp(t string) string {
+	return strings.TrimSpace(bloqueRe.ReplaceAllStringFunc(t, func(b string) string {
+		return "• " + strings.Join(strings.Split(strings.TrimSpace(bloqueRe.FindStringSubmatch(b)[1]), "\n"), "\n• ")
+	}))
+}

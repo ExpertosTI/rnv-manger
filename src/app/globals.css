@@ -294,3 +294,27 @@ body {
   25% { transform: translateX(-4px); }
   75% { transform: translateX(4px); }
 }
+/* ── Asistente: la respuesta se forma en vez de aparecer de golpe ── */
+@keyframes ia-forma {
+  from { opacity: 0; filter: blur(6px); transform: translateY(4px); }
+  to { opacity: 1; filter: blur(0); transform: none; }
+}
+@keyframes ia-traza { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ia-pasa { from { background-position: 150% 0; } to { background-position: -50% 0; } }
+.ia-visto { stroke-dasharray: 1; }
+.ia-brillo {
+  color: transparent;
+  background: linear-gradient(100deg, #a99fce 40%, #fff 50%, #a99fce 60%) 150% 0 / 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+}
+.ia-hueso { background: linear-gradient(100deg, rgba(167,139,250,.14) 40%, rgba(167,139,250,.38) 50%, rgba(167,139,250,.14) 60%) 150% 0 / 200% 100%; }
+@media (prefers-reduced-motion: no-preference) {
+  .ia-nace .ia-palabra { display: inline-block; animation: ia-forma .38s cubic-bezier(.2,.7,.2,1) both; animation-delay: calc(var(--i, 0) * 22ms); }
+  .ia-nace .ia-fila { animation: ia-forma .42s cubic-bezier(.2,.7,.2,1) both; animation-delay: calc(var(--i, 0) * 28ms); }
+  .ia-nace .ia-visto { animation: ia-traza .45s .25s ease-out both; }
+  .ia-brillo, .ia-hueso { animation: ia-pasa 1.7s linear infinite; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ia-brillo { color: #ddd6fe; background: none; }
+}

@@ -160,11 +160,11 @@ export default function AfiliadosPage() {
 
     // Calculate totals
     const totalAssignedClients = useMemo(() => {
-        return affiliatesList.reduce((sum, a) => sum + (a.clientsCount || 0), 0);
+        return affiliatesList.reduce((sum, a) => sum + (a.clientCount || 0), 0);
     }, [affiliatesList]);
 
     const totalDelegatedMonthly = useMemo(() => {
-        return affiliatesList.reduce((sum, a) => sum + (a.totalMonthlyRevenue || 0), 0);
+        return affiliatesList.reduce((sum, a) => sum + (a.monthlyRevenue || 0), 0);
     }, [affiliatesList]);
 
     const filteredAffiliates = useMemo(() => {
@@ -510,8 +510,8 @@ export default function AfiliadosPage() {
                                                     <div className="text-left sm:text-right space-y-0.5">
                                                         <p className="text-[11px] text-slate-400">Clientes Asignados</p>
                                                         <div className="flex items-center sm:justify-end gap-1.5">
-                                                            <span className="text-sm font-bold text-white">{aff.clientsCount || 0}</span>
-                                                            <span className="text-xs text-emerald-400 font-semibold">({format(aff.totalMonthlyRevenue || 0)})</span>
+                                                            <span className="text-sm font-bold text-white">{aff.clientCount || 0}</span>
+                                                            <span className="text-xs text-emerald-400 font-semibold">({format(aff.monthlyRevenue || 0)})</span>
                                                         </div>
                                                     </div>
 

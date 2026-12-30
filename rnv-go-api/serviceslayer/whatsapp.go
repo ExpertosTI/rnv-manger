@@ -101,7 +101,10 @@ func ResolveWhatsAppConfig(db *gorm.DB, cfg *config.Config) WhatsAppConfig {
 				wc.APIKey = s.Value
 			}
 		case "evolution_instance":
-			wc.Instance = s.Value
+			// La línea compartida con el Odoo de Renace la fija el servidor: un ajuste guardado no la desvía
+			if os.Getenv("EVOLUTION_COMPARTIDA") != "1" || wc.Instance == "" {
+				wc.Instance = s.Value
+			}
 		case "whatsapp_notify_numbers":
 			if len(wc.NotifyNums) == 0 {
 				for _, n := range strings.Split(s.Value, ",") {
@@ -455,7 +458,7 @@ func humanizeEvolutionError(statusCode int, raw string) string {
 	low := strings.ToLower(raw)
 	if strings.Contains(low, "connection closed") {
 		return fmt.Sprintf(
-			"La sesión de WhatsApp en Evolution está cerrada (HTTP %d). Entra a evoapi.renace.tech → Manager → instancia renace → escanea el QR o reinicia la instancia.",
+			"La sesión de WhatsApp está cerrada (HTTP %d). Hay que volver a conectar la línea de Renace con el código QR, en RNV Manager → WhatsApp.",
 			statusCode,
 		)
 	}
@@ -463,7 +466,7 @@ func humanizeEvolutionError(statusCode int, raw string) string {
 		return "API Key de Evolution incorrecta. Revisa EVOLUTION_API_KEY en el servidor."
 	}
 	if strings.Contains(low, "not found") || statusCode == 404 {
-		return "Instancia no encontrada en Evolution. El nombre debe coincidir exactamente con evoapi (ahora: renace). Revisa EVOLUTION_INSTANCE."
+		return "La conexión de WhatsApp de Renace no existe en Evolution. Revise EVOLUTION_INSTANCE en el servidor."
 	}
 	trimmed := strings.TrimSpace(raw)
 	if len(trimmed) > 200 {
@@ -630,6 +633,23 @@ type WhatsAppContact struct {
 	AvatarURL string `json:"avatarUrl,omitempty"`
 }
 
+// jidTelefono da el número de verdad de un contacto o chat. El campo "id" es un código interno de
+// Evolution, y los "@lid" son anónimos: solo sirven si traen al lado el número real.
+func jidTelefono(item map[string]interface{}) string {
+	cand := []string{stringField(item, "remoteJid", "jid"), stringField(item, "remoteJidAlt"), stringField(item, "id")}
+	if m, ok := item["lastMessage"].(map[string]interface{}); ok {
+		if k, ok := m["key"].(map[string]interface{}); ok {
+			cand = append(cand, stringField(k, "remoteJidAlt"), stringField(k, "senderPn"))
+		}
+	}
+	for _, j := range cand {
+		if strings.HasSuffix(j, "@s.whatsapp.net") || strings.HasSuffix(j, "@c.us") {
+			return j
+		}
+	}
+	return ""
+}
+
 // FetchWhatsAppContacts retrieves contacts and recent chats from Evolution API, optionally filtering by query.
 func FetchWhatsAppContacts(db *gorm.DB, cfg *config.Config, query string, limit int) ([]WhatsAppContact, error) {
 	wc := ResolveWhatsAppConfig(db, cfg)
@@ -673,8 +693,8 @@ func FetchWhatsAppContacts(db *gorm.DB, cfg *config.Config, query string, limit 
 	var contacts []WhatsAppContact
 
 	for _, item := range rawList {
-		rawJid := stringField(item, "id", "remoteJid", "jid")
-		if rawJid == "" || strings.HasSuffix(rawJid, "@g.us") || strings.HasSuffix(rawJid, "@broadcast") {
+		rawJid := jidTelefono(item)
+		if rawJid == "" {
 			continue
 		}
 

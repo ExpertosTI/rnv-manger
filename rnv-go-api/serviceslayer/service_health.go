@@ -373,8 +373,8 @@ func sendConsolidatedDigestEmail(db *gorm.DB, cfg *config.Config, offlineList []
 		}
 	}
 
-	// Cooldown: only notify if new services failed OR at least 2 hours elapsed
-	if !hasNewOffline && time.Since(lastDigestSentAt) < 2*time.Hour {
+	// Lo que sigue caído se recuerda una vez al día; lo nuevo se avisa enseguida.
+	if !hasNewOffline && time.Since(lastDigestSentAt) < 24*time.Hour {
 		return
 	}
 

@@ -66,17 +66,10 @@ export function detectMascotAnimation(
 }
 
 export function suggestionsForPath(path: string): string[] {
-    if (path.includes("/clients/")) return ["Resumen de este cliente", "Registrar un pago", "Ver servicios"];
-    if (path.includes("/clients")) return ["Clientes activos", "Clientes morosos", "Crear cliente"];
-    if (path.includes("/vps/")) return ["Estado de este VPS", "Listar servicios", "Ver gastos"];
-    if (path.includes("/vps")) return ["Listar servidores", "VPS detenidos", "Resumen de costos"];
-    if (path.includes("/services/")) return ["Detalle del servicio", "Asignar a cliente", "Ver costos"];
-    if (path.includes("/services")) return ["¿Hay servicios caídos?", "Enviar resumen por correo", "Comprobar salud"];
-    if (path.includes("/billing")) return ["Pagos pendientes", "Resumen financiero por correo", "Registrar un pago"];
-    if (path.includes("/map")) return ["Vista DNS Cloud", "Servicios por IP", "¿Hay servicios caídos?"];
-    if (path.includes("/workflow")) return ["Mis tareas pendientes", "Tareas estancadas", "¿Qué completé hoy?"];
-    if (path.includes("/calendar")) return ["Próximos vencimientos", "Programar recordatorio", "Tareas pendientes"];
-    if (path.includes("/settings")) return ["Probar conexión Odoo", "Resumen por correo"];
-    if (path === "/") return ["Resumen general", "Clientes morosos", "¿Hay servicios caídos?"];
-    return ["Resumen general", "¿Qué puedo hacer?", "Clientes morosos"];
+    if (path.includes("/clients/")) return ["Datos de este cliente", "¿Cuánto debe este cliente?", "Este cliente pagó su cuota"];
+    if (path.includes("/clients")) return ["¿Quién me debe?", "Lista de clientes", "Próximos cobros"];
+    if (path.includes("/vps") || path.includes("/services") || path.includes("/map")) return ["¿Qué está caído?", "Lista de servidores", "Lista de servicios"];
+    if (path.includes("/billing")) return ["¿Quién me debe?", "Pagos de este mes", "¿Cómo van las cuentas?"];
+    if (path.includes("/workflow") || path.includes("/calendar")) return ["¿Qué tengo pendiente?", "Próximos cobros", "¿Qué está por aprobar?"];
+    return ["¿Cómo vamos?", "¿Quién me debe?", "¿Qué está caído?"];
 }

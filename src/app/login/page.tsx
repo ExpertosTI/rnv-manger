@@ -224,7 +224,7 @@ function LoginForm() {
                                 <Smartphone className="absolute left-3.5 top-1/2 -translate-y-1/2 h-5 w-5 text-slate-400" />
                                 <Input
                                     type="text"
-                                    placeholder="Ej. 809 348 7921 o correo@ejemplo.com"
+                                    placeholder="Ej. 809 555 1234 o correo@ejemplo.com"
                                     className="pl-11 h-13 border-slate-200 focus:border-violet-500 focus:ring-violet-500 text-base transition-all rounded-xl"
                                     value={identifier}
                                     onChange={(e) => setIdentifier(e.target.value)}
@@ -349,7 +349,7 @@ function LoginForm() {
                                 )}
                                 <Input
                                     type="text"
-                                    placeholder={channel === "whatsapp" ? "Ej. 809 348 7921" : "correo@ejemplo.com"}
+                                    placeholder={channel === "whatsapp" ? "Ej. 809 555 1234" : "correo@ejemplo.com"}
                                     className="pl-11 h-13 border-slate-200 focus:border-emerald-500 focus:ring-emerald-500 text-base transition-all rounded-xl"
                                     value={otpTarget}
                                     onChange={(e) => setOtpTarget(e.target.value)}

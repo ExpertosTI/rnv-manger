@@ -110,7 +110,7 @@ func LinkWhatsAppPhoneToService(db *gorm.DB, serviceID, phone string) (models.Se
 		return svc, fmt.Errorf("número WhatsApp inválido")
 	}
 	svc.WhatsAppPhone = &num
-	if err := db.Model(&svc).Update("whatsapp_phone", num).Error; err != nil {
+	if err := db.Model(&svc).Update("whats_app_phone", num).Error; err != nil {
 		return svc, err
 	}
 	db.Preload("Client").Preload("VPS").First(&svc, "id = ?", serviceID)
@@ -164,7 +164,7 @@ func IsKnownWhatsAppRecipient(db *gorm.DB, cfg *config.Config, phone string) boo
 		}
 	}
 	var services []models.Service
-	db.Where("whatsapp_phone IS NOT NULL AND whatsapp_phone <> ''").Find(&services)
+	db.Where("whats_app_phone IS NOT NULL AND whats_app_phone <> ''").Find(&services)
 	for _, service := range services {
 		if service.WhatsAppPhone != nil && target == FormatWhatsAppRecipient(*service.WhatsAppPhone) {
 			return true

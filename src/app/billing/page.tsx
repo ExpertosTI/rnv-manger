@@ -1,5 +1,6 @@
 "use client";
 
+import { useDatosNuevos } from "@/lib/useDatosNuevos";
 import { useState, useEffect } from "react";
 import Link from "next/link";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -59,8 +60,8 @@ export default function BillingPage() {
         fetchBilling();
     }, []);
 
-    const fetchBilling = async () => {
-        setIsLoading(true);
+    const fetchBilling = async (callado = false) => {
+        if (!callado) setIsLoading(true);
         try {
             const [billingRes, overdueRes] = await Promise.all([
                 fetch("/api/billing").then((r) => r.json()),
@@ -78,7 +79,16 @@ export default function BillingPage() {
         }
     };
 
+    useDatosNuevos(() => fetchBilling(true));
+
     const handleRemind = async (clientId?: string) => {
+        const targets = overdue.filter(o => o.hasEmail && (!clientId || o.id === clientId));
+        if (targets.length === 0) {
+            addToast("Ningún cliente atrasado tiene correo registrado", "info");
+            return;
+        }
+        const list = targets.map(o => `${o.name} — $${o.amount.toFixed(2)} — ${o.email}`).join("\n");
+        if (!confirm(`¿Enviar el recordatorio de pago a?\n\n${list}`)) return;
         if (clientId) setRemindingId(clientId);
         else setRemindingAll(true);
         try {
@@ -147,7 +157,7 @@ export default function BillingPage() {
                 </div>
                 <div className="flex items-center gap-3">
                     <CurrencyToggle />
-                    <Button onClick={fetchBilling} variant="outline" className="gap-2 rounded-xl">
+                    <Button onClick={() => fetchBilling()} variant="outline" className="gap-2 rounded-xl">
                         <RefreshCw size={15} /> Actualizar
                     </Button>
                 </div>

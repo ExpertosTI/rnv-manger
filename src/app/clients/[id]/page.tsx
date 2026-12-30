@@ -1,5 +1,6 @@
 "use client";
 
+import { useDatosNuevos } from "@/lib/useDatosNuevos";
 import { useState, useEffect, useCallback } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
@@ -139,8 +140,8 @@ export default function ClientDetailPage() {
         isActive: true,
     });
 
-    const fetchClient = useCallback(async () => {
-        setIsLoading(true);
+    const fetchClient = useCallback(async (callado = false) => {
+        if (!callado) setIsLoading(true);
         try {
             const [clientRes, allServicesRes] = await Promise.all([
                 clientsApi.get(clientId).catch((err) => ({ success: false, data: null, error: err instanceof Error ? err.message : "Error" })),
@@ -192,6 +193,7 @@ export default function ClientDetailPage() {
     useEffect(() => {
         fetchClient();
     }, [fetchClient]);
+    useDatosNuevos(() => fetchClient(true));
 
     const handleSave = async () => {
         setIsSaving(true);
@@ -327,6 +329,7 @@ export default function ClientDetailPage() {
     // Email Reminder
     const handleSendEmailReminder = async () => {
         if (!client?.id) return;
+        if (!confirm(`¿Enviar el recordatorio de pago a ${client.name} (${client.email ?? "sin correo"})?`)) return;
         setIsSendingEmail(true);
         try {
             const res = await billingApi.remind({ clientId: client.id });

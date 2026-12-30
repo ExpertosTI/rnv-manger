@@ -1,5 +1,6 @@
 "use client";
 
+import { useDatosNuevos } from "@/lib/useDatosNuevos";
 import { useState, useEffect, useCallback, useMemo } from "react";
 import Link from "next/link";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -109,8 +110,8 @@ export default function ClientsPage() {
 
     const { addToast } = useToast();
 
-    const fetchData = useCallback(async () => {
-        setIsLoading(true);
+    const fetchData = useCallback(async (callado = false) => {
+        if (!callado) setIsLoading(true);
         try {
             const [clientsRes, servicesRes, authRes] = await Promise.all([
                 clientsApi.list(),
@@ -133,6 +134,7 @@ export default function ClientsPage() {
     useEffect(() => {
         fetchData();
     }, [fetchData]);
+    useDatosNuevos(() => fetchData(true));
 
     const isMaster = !currentUser || currentUser.role === "superadmin" || currentUser.role === "admin";
     const isAffiliate = currentUser?.role === "affiliate" || currentUser?.role === "collaborator";
@@ -658,6 +660,8 @@ export default function ClientsPage() {
 
     // Send Email Reminder
     const handleSendEmailReminder = async (clientId: string) => {
+        const target = clients.find(c => c.id === clientId);
+        if (!confirm(`¿Enviar el recordatorio de pago a ${target?.name ?? "este cliente"} (${target?.email ?? "sin correo"})?`)) return;
         setSendingReminderId(clientId);
         try {
             const res = await billingApi.remind({ clientId });
@@ -714,6 +718,8 @@ export default function ClientsPage() {
     // Batch Reminders
     const handleBatchRemind = async () => {
         if (selectedClientIds.length === 0) return;
+        const names = clients.filter(c => selectedClientIds.includes(c.id)).map(c => c.name);
+        if (!confirm(`¿Enviar el recordatorio de pago a estos ${selectedClientIds.length} cliente(s)?\n\n${names.join("\n")}\n\nSolo les llega a los que estén atrasados y tengan correo.`)) return;
         setIsBatchReminding(true);
         try {
             let sentCount = 0;
@@ -1147,7 +1153,7 @@ export default function ClientsPage() {
                             <Button
                                 size="sm"
                                 variant="outline"
-                                onClick={fetchData}
+                                onClick={() => fetchData()}
                                 className="rounded-xl border-gray-200 gap-1 text-xs h-9"
                             >
                                 <RefreshCw size={13} className={isLoading ? "animate-spin" : ""} />
@@ -1328,7 +1334,7 @@ export default function ClientsPage() {
                             </div>
                         </Card>
                     ) : (
-                        <div className="grid gap-3.5">
+                        <div className="grid grid-cols-1 gap-3.5">
                             {filteredClients.map((client, index) => {
                                 // Cálculo de Total Mensual Equivalente desde Cobros
                                 const activeCharges = (client.charges || []).filter(c => c.activo);
@@ -1365,7 +1371,7 @@ export default function ClientsPage() {
                                         animate={{ opacity: 1, y: 0 }}
                                         transition={{ delay: Math.min(index * 0.03, 0.3) }}
                                     >
-                                        <Card className={`bg-white/80 backdrop-blur hover:bg-white transition-all border-2 rounded-2xl group ${
+                                        <Card className={`min-w-0 bg-white/80 backdrop-blur hover:bg-white transition-all border-2 rounded-2xl group ${
                                             client.isOverdue
                                                 ? "border-red-100 hover:border-red-300 shadow-sm shadow-red-50"
                                                 : isSelected
@@ -1469,7 +1475,7 @@ export default function ClientsPage() {
                                                                             title={`Tipo: ${s.type} | Costo: $${s.monthlyCost}/mes`}
                                                                         >
                                                                             <ServiceIcon type={s.type} name={s.name} size="xs" />
-                                                                            <span>{s.name}</span>
+                                                                            <span className="min-w-0 break-all">{s.name}</span>
                                                                             {s.monthlyCost > 0 && (
                                                                                 <span className="text-violet-600 font-bold ml-0.5">
                                                                                     {formatUSD(s.monthlyCost)}
@@ -1484,7 +1490,7 @@ export default function ClientsPage() {
                                                             {((client.implementationFee && client.implementationFee > 0) || client.stage !== "activo") && (
                                                                 <div className="mt-3 p-3 bg-slate-50 border border-slate-200/80 rounded-xl space-y-2">
                                                                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                                                                        <div className="flex items-center gap-1.5 font-bold text-slate-800">
+                                                                        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-bold text-slate-800">
                                                                             <span>🛠️ Implementación:</span>
                                                                             <span className="font-mono text-violet-700">${(client.implementationFee || 0).toLocaleString()} USD</span>
                                                                             <span className="text-slate-400 font-normal">·</span>
@@ -1614,7 +1620,7 @@ export default function ClientsPage() {
                                                         </div>
 
                                                         {/* Quick Action Buttons */}
-                                                        <div className="flex items-center gap-1.5">
+                                                        <div className="flex flex-wrap items-center gap-1.5">
                                                             {/* 💰 Abonar & Recibo */}
                                                             <Button
                                                                 size="sm"

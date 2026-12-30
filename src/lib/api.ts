@@ -68,16 +68,19 @@ export const ai = {
     chat: (
         message: string,
         history: { role: string; content: string }[],
-        url?: string
+        url?: string,
+        contexto?: unknown
     ) =>
         request<{
             success: boolean;
             response: string;
             executedFunctions?: Array<{ name: string; args?: unknown; result?: { success?: boolean } }>;
+            contexto?: unknown;
+            cambio?: boolean;
             error?: string;
         }>("/ai/chat", {
             method: "POST",
-            body: JSON.stringify({ message, history, url }),
+            body: JSON.stringify({ message, history, url, contexto: contexto ?? {} }),
         }).then((data) => {
             if (!data.success) throw new Error(data.error || "Error del asistente");
             return data;
@@ -392,10 +395,11 @@ export const billing = {
         request<{ success: boolean; data: OverdueClient[]; count: number }>("/billing/overdue"),
     createPayment: (data: Partial<Payment>) =>
         request<ApiItem<Payment>>("/billing", { method: "POST", body: JSON.stringify(data) }),
+    // Llamar solo después de que la persona apruebe la pregunta en pantalla
     remind: (data: { clientId?: string; all?: boolean }) =>
         request<{ success: boolean; sent: number; skipped: number; failed: number; errors?: string[] }>(
             "/billing/remind",
-            { method: "POST", body: JSON.stringify(data) }
+            { method: "POST", body: JSON.stringify({ ...data, approved: true }) }
         ),
 };
 

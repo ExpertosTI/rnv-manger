@@ -30,6 +30,24 @@ type CalendarEvent struct {
 	BillingCycle string `json:"billingCycle,omitempty"`
 }
 
+// suyo deja en la consulta solo lo del colaborador que entró; a los demás no los toca.
+func suyo(c *gin.Context, db, q *gorm.DB, columna string) *gorm.DB {
+	if id := middleware.Colaborador(c); id != "" {
+		return q.Where(columna+" IN (?)", middleware.SusClientes(db, id))
+	}
+	return q
+}
+
+// tareaAjena corta si un colaborador pide una tarea que no es de uno de sus clientes.
+func tareaAjena(c *gin.Context, db *gorm.DB, cliente *string) bool {
+	id := middleware.Colaborador(c)
+	if id == "" || (cliente != nil && middleware.EsSuCliente(db, id, *cliente)) {
+		return false
+	}
+	c.JSON(http.StatusForbidden, gin.H{"success": false, "error": "La tarea tiene que ser de uno de sus clientes"})
+	return true
+}
+
 func Events(db *gorm.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		fromStr := c.Query("from")
@@ -52,7 +70,7 @@ func Events(db *gorm.DB) gin.HandlerFunc {
 
 		// Billing due dates for active clients in range
 		var clients []models.Client
-		db.Where("is_active = true").Find(&clients)
+		suyo(c, db, db.Where("is_active = true"), "id").Find(&clients)
 		for _, cl := range clients {
 			for d := from; !d.After(to); d = d.AddDate(0, 0, 1) {
 				due := serviceslayer.ClientDueDate(cl, d)
@@ -84,7 +102,7 @@ func Events(db *gorm.DB) gin.HandlerFunc {
 
 		// Scheduled tasks in range
 		var tasks []models.ScheduledTask
-		db.Preload("Client").Preload("Service").
+		suyo(c, db, db.Preload("Client").Preload("Service"), "client_id").
 			Where("scheduled_at >= ? AND scheduled_at <= ?", from, to).
 			Order("scheduled_at asc").Find(&tasks)
 		for _, t := range tasks {
@@ -110,7 +128,7 @@ func Events(db *gorm.DB) gin.HandlerFunc {
 
 		// Payments in range
 		var payments []models.Payment
-		db.Preload("Client").Where("date >= ? AND date <= ? AND status = ?", from, to, "completed").Find(&payments)
+		suyo(c, db, db.Preload("Client"), "client_id").Where("date >= ? AND date <= ? AND status = ?", from, to, "completed").Find(&payments)
 		for _, p := range payments {
 			name := ""
 			if p.Client != nil {
@@ -131,7 +149,7 @@ func Events(db *gorm.DB) gin.HandlerFunc {
 func ListTasks(db *gorm.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var tasks []models.ScheduledTask
-		q := db.Preload("Client").Preload("Service").Order("scheduled_at asc")
+		q := suyo(c, db, db.Preload("Client").Preload("Service").Order("scheduled_at asc"), "client_id")
 		if status := c.Query("status"); status != "" {
 			q = q.Where("status = ?", status)
 		}
@@ -204,6 +222,9 @@ func CreateTask(db *gorm.DB) gin.HandlerFunc {
 				task.ClientID = svc.ClientID
 			}
 		}
+		if tareaAjena(c, db, task.ClientID) {
+			return
+		}
 		if err := db.Create(&task).Error; err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"success": false, "error": err.Error()})
 			return
@@ -223,6 +244,9 @@ func UpdateTask(db *gorm.DB) gin.HandlerFunc {
 		var task models.ScheduledTask
 		if err := db.First(&task, "id = ?", id).Error; err != nil {
 			c.JSON(http.StatusNotFound, gin.H{"success": false, "error": "Tarea no encontrada"})
+			return
+		}
+		if tareaAjena(c, db, task.ClientID) {
 			return
 		}
 		var req struct {
@@ -266,7 +290,15 @@ func UpdateTask(db *gorm.DB) gin.HandlerFunc {
 func DeleteTask(db *gorm.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		id := c.Param("id")
-		db.Model(&models.ScheduledTask{}).Where("id = ?", id).Update("status", "cancelled")
+		var task models.ScheduledTask
+		if err := db.First(&task, "id = ?", id).Error; err != nil {
+			c.JSON(http.StatusNotFound, gin.H{"success": false, "error": "Tarea no encontrada"})
+			return
+		}
+		if tareaAjena(c, db, task.ClientID) {
+			return
+		}
+		db.Model(&task).Update("status", "cancelled")
 		c.JSON(http.StatusOK, gin.H{"success": true, "message": "Tarea cancelada"})
 	}
 }
@@ -275,7 +307,7 @@ func DeleteTask(db *gorm.DB) gin.HandlerFunc {
 func ExportICS(db *gorm.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var tasks []models.ScheduledTask
-		db.Preload("Client").Preload("Service").
+		suyo(c, db, db.Preload("Client").Preload("Service"), "client_id").
 			Where("status != ?", "cancelled").
 			Order("scheduled_at asc").
 			Find(&tasks)
@@ -391,11 +423,12 @@ func DailySummary(db *gorm.DB, cfg *config.Config) gin.HandlerFunc {
 			if recipient == "" {
 				recipient = cfg.WhatsAppNotifyNumbers
 			}
-			if recipient == "" {
-				recipient = "18093487921"
-			}
 		}
 
+		if recipient == "" || (req.Phone != "" && !serviceslayer.IsKnownWhatsAppRecipient(db, cfg, req.Phone)) {
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "Ese número no está guardado en RNV"})
+			return
+		}
 		if err := serviceslayer.SendWhatsApp(db, cfg, recipient, msg.String()); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"success": false, "error": err.Error()})
 			return
@@ -419,6 +452,9 @@ func PostponeTask(db *gorm.DB) gin.HandlerFunc {
 		var task models.ScheduledTask
 		if err := db.First(&task, "id = ?", id).Error; err != nil {
 			c.JSON(http.StatusNotFound, gin.H{"success": false, "error": "Tarea no encontrada"})
+			return
+		}
+		if tareaAjena(c, db, task.ClientID) {
 			return
 		}
 

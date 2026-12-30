@@ -2,6 +2,7 @@ package serviceslayer
 
 import (
 	"fmt"
+	"html"
 	"strings"
 	"time"
 
@@ -60,13 +61,13 @@ func SendOverdueInvoiceWhatsApp(db *gorm.DB, cfg *config.Config, cl models.Clien
 	return SendWhatsApp(db, cfg, *cl.Phone, text)
 }
 
-// OverdueEmailSentToday checks if we already emailed this client today about overdue.
+// OverdueEmailSentToday checks if today we already asked for approval or sent the reminder.
 func OverdueEmailSentToday(db *gorm.DB, clientID string, now time.Time) bool {
 	dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
 	var n int64
 	db.Model(&models.Notification{}).
-		Where("created_at >= ? AND metadata->>'clientId' = ? AND metadata->>'type' = ?",
-			dayStart, clientID, "overdue_email").
+		Where("created_at >= ? AND metadata->>'clientId' = ? AND metadata->>'type' IN ?",
+			dayStart, clientID, []string{"overdue_email", "overdue_approval"}).
 		Count(&n)
 	return n > 0
 }
@@ -81,7 +82,7 @@ func ShouldSendOverdueReminder(daysLate int) bool {
 	}
 }
 
-// ProcessOverdueClient handles notification + optional client email.
+// ProcessOverdueClient avisa en el panel y pide aprobación; no le escribe al cliente.
 func ProcessOverdueClient(db *gorm.DB, cfg *config.Config, cl models.Client, now time.Time) (emailed bool, err error) {
 	overdue, daysLate, amount := ClientOverdueInfo(db, cl, now)
 	if !overdue || amount <= 0 {
@@ -101,18 +102,19 @@ func ProcessOverdueClient(db *gorm.DB, cfg *config.Config, cl models.Client, now
 		return false, nil
 	}
 
-	if err := SendOverdueInvoiceEmail(db, cfg, cl, amount, daysLate); err != nil {
-		return false, err
+	// Nunca se le escribe solo al cliente: se le pregunta a la persona encargada.
+	CreateNotification(db, "warning", "¿Enviar recordatorio a "+cl.Name+"?",
+		msg+". No se ha enviado nada: apruébalo en Facturación → Recordar.", models.JSON{
+			"clientId": cl.ID, "type": "overdue_approval", "daysLate": daysLate,
+		})
+	if cfg.NotificationEmail != "" {
+		link := strings.TrimSuffix(cfg.AppURL, "/") + "/billing"
+		return false, SendEmail(db, cfg, cfg.NotificationEmail,
+			"RNV — ¿Envío el recordatorio de pago a "+cl.Name+"?",
+			fmt.Sprintf(`<p><b>%s</b> debe <b>$%.2f %s</b> y tiene %d días de atraso.</p><p>Todavía no se le ha enviado nada. Para enviarlo a <b>%s</b>, entre a <a href="%s">Facturación</a> y pulse <b>Recordar</b>. Si no quiere enviarlo, no haga nada.</p>`,
+				html.EscapeString(cl.Name), amount, html.EscapeString(cl.Currency), daysLate, html.EscapeString(*cl.Email), link))
 	}
-	CreateNotification(db, "info", "Email de mora enviado", "Recordatorio enviado a "+*cl.Email, models.JSON{
-		"clientId": cl.ID, "type": "overdue_email", "daysLate": daysLate,
-	})
-	if cfg.NotificationEmail != "" && cfg.NotificationEmail != *cl.Email {
-		_ = SendEmail(db, cfg, cfg.NotificationEmail,
-			"RNV — Mora enviada: "+cl.Name,
-			fmt.Sprintf("<p>Recordatorio enviado a <b>%s</b> ($%.2f, %d días mora)</p>", *cl.Email, amount, daysLate))
-	}
-	return true, nil
+	return false, nil
 }
 
 // ProcessDueTodayClient alerts when payment is due today.

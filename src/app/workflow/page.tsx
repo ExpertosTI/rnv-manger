@@ -1,5 +1,6 @@
 "use client";
 
+import { useDatosNuevos } from "@/lib/useDatosNuevos";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -20,8 +21,8 @@ export default function WorkflowPage() {
     const [taskTarget, setTaskTarget] = useState<ServiceTaskTarget | null>(null);
     const { addToast } = useToast();
 
-    const load = useCallback(async () => {
-        setLoading(true);
+    const load = useCallback(async (callado = false) => {
+        if (!callado) setLoading(true);
         try {
             const res = await calendarApi.listTasks({ status: "pending", type: "work" });
             setTasks(res.data || []);
@@ -33,6 +34,7 @@ export default function WorkflowPage() {
     }, [addToast]);
 
     useEffect(() => { load(); }, [load]);
+    useDatosNuevos(() => load(true));
 
     const grouped = useMemo(() => {
         const map = new Map<string, { serviceName: string; url?: string; faviconUrl?: string; type?: string; tasks: ScheduledTask[] }>();
@@ -106,7 +108,7 @@ export default function WorkflowPage() {
                             {todayCount} para hoy
                         </Badge>
                     )}
-                    <Button variant="outline" onClick={load} disabled={loading} className="gap-2 rounded-xl border-2">
+                    <Button variant="outline" onClick={() => load()} disabled={loading} className="gap-2 rounded-xl border-2">
                         <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
                         Actualizar
                     </Button>

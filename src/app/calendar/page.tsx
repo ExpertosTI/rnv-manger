@@ -1,5 +1,6 @@
 "use client";
 
+import { useDatosNuevos } from "@/lib/useDatosNuevos";
 import { useState, useEffect, useMemo } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -40,8 +41,8 @@ export default function CalendarPage() {
     const year = viewDate.getFullYear();
     const month = viewDate.getMonth();
 
-    const fetchEvents = async () => {
-        setLoading(true);
+    const fetchEvents = async (callado = false) => {
+        if (!callado) setLoading(true);
         const from = `${year}-${String(month + 1).padStart(2, "0")}-01`;
         const lastDay = new Date(year, month + 1, 0).getDate();
         const to = `${year}-${String(month + 1).padStart(2, "0")}-${lastDay}`;
@@ -56,6 +57,7 @@ export default function CalendarPage() {
     };
 
     useEffect(() => { fetchEvents(); }, [year, month]);
+    useDatosNuevos(() => fetchEvents(true));
 
     const eventsByDate = useMemo(() => {
         const map: Record<string, CalendarEvent[]> = {};
@@ -173,7 +175,7 @@ export default function CalendarPage() {
                             <Download size={16} /> Exportar .ics
                         </Button>
                     </a>
-                    <Button variant="outline" onClick={fetchEvents} disabled={loading} className="gap-2">
+                    <Button variant="outline" onClick={() => fetchEvents()} disabled={loading} className="gap-2">
                         <RefreshCw size={16} className={loading ? "animate-spin" : ""} /> Actualizar
                     </Button>
                     <Button onClick={() => setIsModalOpen(true)} className="gap-2 bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-500 hover:to-indigo-500 text-white shadow-lg shadow-violet-500/25 border-0">

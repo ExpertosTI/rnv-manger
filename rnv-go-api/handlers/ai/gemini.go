@@ -610,7 +610,7 @@ func toolDeclarations() []functionDeclaration {
 		},
 		{
 			Name:        "rnv_send_email",
-			Description: "Envía email vía SMTP configurado (info@renace.tech). Para alertas, recordatorios personalizados.",
+			Description: "Prepara un email (info@renace.tech). No sale hasta que la persona lo apruebe en el panel; el sistema muestra la pregunta.",
 			Parameters: objectParams(map[string]interface{}{
 				"to":      map[string]interface{}{"type": "string"},
 				"subject": map[string]interface{}{"type": "string"},
@@ -620,7 +620,7 @@ func toolDeclarations() []functionDeclaration {
 		},
 		{
 			Name:        "rnv_send_whatsapp",
-			Description: "Envía un mensaje de WhatsApp vía Evolution API. Si el destinatario es conocido se envía directo; si es un número nuevo o no registrado, requiere force=true o confirmación previa.",
+			Description: "Prepara un mensaje de WhatsApp. No sale hasta que la persona lo apruebe en el panel; el sistema muestra la pregunta.",
 			Parameters: objectParams(map[string]interface{}{
 				"to":    map[string]interface{}{"type": "string", "description": "Teléfono destino (ej. 8099152622 o +18099152622). Vacío = correo admin"},
 				"text":  map[string]interface{}{"type": "string", "description": "Mensaje (soporta *negrita* WhatsApp)"},
@@ -654,7 +654,7 @@ func toolDeclarations() []functionDeclaration {
 		},
 		{
 			Name:        "rnv_billing_remind",
-			Description: "Recordatorio de falta de pago a un cliente. channel=whatsapp envía SOLO al teléfono del cliente desde la línea 849 (Evolution). channel=email usa SMTP. No usa la lista de admin WHATSAPP_NOTIFY_NUMBERS.",
+			Description: "Prepara el recordatorio de falta de pago de UN cliente. No sale hasta que la persona lo apruebe en el panel; el sistema muestra la pregunta. channel=whatsapp envía SOLO al teléfono del cliente desde la línea 849 (Evolution). channel=email usa SMTP. No usa la lista de admin WHATSAPP_NOTIFY_NUMBERS.",
 			Parameters: objectParams(map[string]interface{}{
 				"clientId":   map[string]interface{}{"type": "string", "description": "ID del cliente"},
 				"clientName": map[string]interface{}{"type": "string", "description": "Nombre del cliente (ej. Coca, Yeury)"},
@@ -673,6 +673,28 @@ func toolDeclarations() []functionDeclaration {
 			Name:        "rnv_list_offline_services",
 			Description: "Lista servicios actualmente offline/caídos.",
 			Parameters:  emptyParams(),
+		},
+		{
+			Name:        "odoo_todos_salud",
+			Description: "Estado de TODOS los Odoo de los clientes en todos los servidores: si responden, disco, memoria y carga. Úsala para «cómo están los Odoo», «hay algún Odoo caído», «cuánto disco queda».",
+			Parameters: objectParams(map[string]interface{}{
+				"servidor": map[string]interface{}{"type": "string", "description": "Nombre o IP de un solo servidor (opcional)"},
+			}, []string{}),
+		},
+		{
+			Name:        "odoo_errores",
+			Description: "Errores recientes en el registro de un Odoo (solo lectura). Úsala para «qué error tiene Altamar».",
+			Parameters: objectParams(map[string]interface{}{
+				"instancia": map[string]interface{}{"type": "string", "description": "Nombre de la instancia, ej. altamar, plastir, larubia"},
+			}, []string{"instancia"}),
+		},
+		{
+			Name:        "odoo_ventas",
+			Description: "Ventas de los Odoo de los clientes en un período (solo lectura): caja y facturas por separado; no las sumes, una venta de caja puede tener factura.",
+			Parameters: objectParams(map[string]interface{}{
+				"instancia": map[string]interface{}{"type": "string", "description": "Instancia (opcional; sin ella, todas)"},
+				"periodo":   map[string]interface{}{"type": "string", "description": "hoy|ayer|semana|mes|mespasado"},
+			}, []string{}),
 		},
 		{
 			Name:        "rnv_topology",
@@ -778,7 +800,7 @@ HERRAMIENTAS CLAVE:
 - rnv_update_payment: Corrige monto, moneda o estado de pagos existentes.
 - rnv_delete_payment: Anula y elimina pagos erróneos del sistema.
 - rnv_open_app: Abrir apps nativas en macOS (Pizarra, Calculadora, Safari, etc.).
-- rnv_send_whatsapp / rnv_create_affiliate_invite / rnv_send_email: Mensajería.
+- rnv_send_whatsapp / rnv_create_affiliate_invite / rnv_send_email: Mensajería (los envíos a clientes siempre esperan aprobación; nunca digas que algo se envió si no se confirmó).
 
 BLOQUES RICOS (materializan la interfaz):
 :::action-buttons

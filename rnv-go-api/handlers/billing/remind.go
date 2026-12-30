@@ -57,6 +57,7 @@ func Overdue(db *gorm.DB) gin.HandlerFunc {
 type remindRequest struct {
 	ClientID string `json:"clientId"`
 	All      bool   `json:"all"`
+	Approved bool   `json:"approved"` // la persona vio la pregunta y dijo que sí
 }
 
 func Remind(db *gorm.DB, cfg *config.Config) gin.HandlerFunc {
@@ -66,6 +67,11 @@ func Remind(db *gorm.DB, cfg *config.Config) gin.HandlerFunc {
 
 		var req remindRequest
 		_ = c.ShouldBindJSON(&req)
+		if !req.Approved {
+			c.JSON(http.StatusConflict, gin.H{"success": false, "needConfirm": true,
+				"error": "No se envió nada: primero hay que aprobar el recordatorio. Si no ve la pregunta, recargue la página."})
+			return
+		}
 		now := time.Now()
 
 		var targets []models.Client

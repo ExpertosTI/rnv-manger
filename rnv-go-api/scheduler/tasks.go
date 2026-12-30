@@ -58,13 +58,10 @@ func processTask(db *gorm.DB, cfg *config.Config, task models.ScheduledTask) {
 
 	serviceslayer.CreateNotification(db, notifType, "📅 "+task.Title, msg, meta)
 
-	// Send WhatsApp notification
+	// El aviso va solo a la persona encargada; al cliente nunca se le escribe sin aprobación
 	whatsappTarget := cfg.WhatsAppOwnerNumber
 	if whatsappTarget == "" {
 		whatsappTarget = cfg.WhatsAppNotifyNumbers
-	}
-	if task.Client != nil && task.Client.Phone != nil && *task.Client.Phone != "" {
-		whatsappTarget = *task.Client.Phone
 	}
 	if whatsappTarget != "" {
 		waText := fmt.Sprintf("⏰ *RECORDATORIO DE COMPROMISO RNV*\n\n📌 *%s*\n🕒 *Hora:* %s\n", task.Title, task.ScheduledAt.Format("03:04 PM"))
@@ -80,9 +77,6 @@ func processTask(db *gorm.DB, cfg *config.Config, task models.ScheduledTask) {
 
 	if task.NotifyEmail && cfg.NotificationEmail != "" {
 		body := fmt.Sprintf("<p><b>%s</b></p><p>%s</p>", task.Title, msg)
-		if task.Client != nil && task.Client.Email != nil && *task.Client.Email != "" {
-			_ = serviceslayer.SendEmail(db, cfg, *task.Client.Email, "RNV — "+task.Title, body)
-		}
 		_ = serviceslayer.SendEmail(db, cfg, cfg.NotificationEmail, "RNV — Recordatorio: "+task.Title, body)
 	}
 

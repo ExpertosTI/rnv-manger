@@ -3,7 +3,10 @@ package serviceslayer
 import (
 	"crypto/tls"
 	"fmt"
+	"log"
 	"strconv"
+	"sync"
+	"time"
 
 	"github.com/renace/rnv-go-api/config"
 	"github.com/renace/rnv-go-api/models"
@@ -111,7 +114,30 @@ func SendEmail(db *gorm.DB, cfg *config.Config, to, subject, htmlBody string) er
 	m.SetHeader("Subject", subject)
 	m.SetBody("text/html", htmlBody)
 
-	return newMailDialer(sc).DialAndSend(m)
+	err := newMailDialer(sc).DialAndSend(m)
+	noteMail(db, err)
+	return err
+}
+
+var (
+	mailMu     sync.Mutex
+	mailToldAt time.Time
+)
+
+// noteMail deja constancia cuando el correo no sale: antes fallaba callado y nadie se enteraba.
+func noteMail(db *gorm.DB, err error) {
+	mailMu.Lock()
+	defer mailMu.Unlock()
+	if err == nil {
+		mailToldAt = time.Time{}
+		return
+	}
+	log.Printf("[Correo] no salió: %v", err)
+	if db == nil || time.Since(mailToldAt) < 24*time.Hour {
+		return
+	}
+	mailToldAt = time.Now()
+	CreateNotification(db, "alert", "Los avisos por correo no están saliendo", "El servidor de correo rechazó el envío. Revisa el usuario y la clave SMTP en Ajustes.", models.JSON{"type": "smtp"})
 }
 
 // SendOTPEmail sends the OTP code to the user.

@@ -1,9 +1,13 @@
 package whatsapp
 
 import (
+	"crypto/subtle"
 	"log"
 	"net/http"
+	"os"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/renace/rnv-go-api/config"
@@ -12,99 +16,105 @@ import (
 	"gorm.io/gorm"
 )
 
-type EvolutionWebhookPayload struct {
-	Event    string                 `json:"event"`
-	Instance string                 `json:"instance"`
-	Data     EvolutionMessageData   `json:"data"`
+// EntradaRequest es un mensaje de WhatsApp que el Odoo de Renace le pasa a RNV.
+// La instancia de WhatsApp avisa a Odoo; Odoo solo reenvía lo que empieza con "RNV".
+type EntradaRequest struct {
+	Numero string `json:"numero"`
+	Texto  string `json:"texto"`
 }
 
-type EvolutionMessageData struct {
-	Key struct {
-		RemoteJID string `json:"remoteJid"`
-		FromMe    bool   `json:"fromMe"`
-		ID        string `json:"id"`
-	} `json:"key"`
-	PushName string `json:"pushName"`
-	Message  struct {
-		Conversation        string `json:"conversation"`
-		ExtendedTextMessage struct {
-			Text string `json:"text"`
-		} `json:"extendedTextMessage"`
-	} `json:"message"`
-	MessageType string `json:"messageType"`
+type charla struct {
+	mensajes []ai.ChatMessage
+	ultima   time.Time
+	hilo     ai.Hilo
 }
 
-// EvolutionWebhook handles incoming messages from Evolution API and routes them to AI Assistant
-func EvolutionWebhook(db *gorm.DB, cfg *config.Config) gin.HandlerFunc {
+var (
+	charlasMu sync.Mutex
+	charlas   = map[string]charla{}
+)
+
+const charlaDura = 30 * time.Minute
+
+// numeroAutorizado: solo la línea de la empresa y WHATSAPP_NOTIFY_NUMBERS.
+func numeroAutorizado(wc serviceslayer.WhatsAppConfig, numero string) bool {
+	n := serviceslayer.FormatWhatsAppRecipient(numero)
+	if n == "" {
+		return false
+	}
+	if n == wc.OwnerNumber {
+		return true
+	}
+	for _, x := range wc.NotifyNums {
+		if n == x {
+			return true
+		}
+	}
+	return false
+}
+
+// Entrante recibe un mensaje ya filtrado. Exige la clave compartida y un número autorizado.
+func Entrante(db *gorm.DB, cfg *config.Config) gin.HandlerFunc {
+	clave := os.Getenv("RNV_ENTRADA_CLAVE")
 	return func(c *gin.Context) {
-		var payload EvolutionWebhookPayload
-		if err := c.ShouldBindJSON(&payload); err != nil {
-			// Some Evolution webhook events may have different payload format, ignore gracefully
-			c.JSON(http.StatusOK, gin.H{"success": true, "status": "ignored_bad_format"})
+		if len(clave) < 24 || subtle.ConstantTimeCompare([]byte(c.GetHeader("X-RNV-Clave")), []byte(clave)) != 1 {
+			c.JSON(http.StatusUnauthorized, gin.H{"success": false, "error": "no autorizado"})
 			return
 		}
-
-		// Acknowledge immediately to Evolution API so webhook doesn't time out
-		c.JSON(http.StatusOK, gin.H{"success": true, "status": "received"})
-
-		// Process asynchronously in goroutine
-		go func(p EvolutionWebhookPayload) {
-			wc := serviceslayer.ResolveWhatsAppConfig(db, cfg)
-			if p.Instance != "" && wc.Instance != "" && !strings.EqualFold(strings.TrimSpace(p.Instance), strings.TrimSpace(wc.Instance)) {
-				// Message belongs to another client instance on Evolution API, ignore gracefully
-				return
-			}
-
-			if p.Data.Key.FromMe {
-				// Don't process self-sent messages to avoid infinite feedback loop
-				return
-			}
-
-			// Extract message text
-			text := strings.TrimSpace(p.Data.Message.Conversation)
-			if text == "" && p.Data.Message.ExtendedTextMessage.Text != "" {
-				text = strings.TrimSpace(p.Data.Message.ExtendedTextMessage.Text)
-			}
-			if text == "" {
-				return
-			}
-
-			// Extract sender phone number (remove @s.whatsapp.net, @g.us)
-			remoteJID := p.Data.Key.RemoteJID
-			senderPhone := strings.Split(remoteJID, "@")[0]
-			if senderPhone == "" {
-				return
-			}
-
-			log.Printf("[WhatsApp Bot] 📩 Incoming message from %s (%s): %s", senderPhone, p.Data.PushName, text)
-
-			// Process via AI Assistant (Gemini) with calendar/tasks/vps/billing tools
-			systemContextMsg := "Instrucción del sistema: Este mensaje proviene de un usuario vía WhatsApp (" + senderPhone + " - " + p.Data.PushName + "). Responde de manera concisa, profesional y clara usando formato WhatsApp (con negritas *texto*, viñetas y emojis). Si el usuario pide agendar o posponer una cita/tarea/mantenimiento, utiliza las herramientas correspondientes para crearla o consultarla en RNV Manager."
-
-			history := []ai.ChatMessage{
-				{Role: "user", Content: systemContextMsg},
-				{Role: "model", Content: "Entendido, asistiré al usuario por WhatsApp y agendaré sus compromisos directamente en RNV Manager."},
-			}
-
-			aiResp, executed, err := ai.ProcessChatMessage(db, cfg, text, history, "/calendar")
-			if err != nil {
-				log.Printf("[WhatsApp Bot] ⚠️ AI Processing Error: %v", err)
-				_ = serviceslayer.SendWhatsApp(db, cfg, senderPhone, "⚠️ *Asistente RNV*: No pude procesar tu solicitud en este momento: "+err.Error())
-				return
-			}
-
-			if len(executed) > 0 {
-				log.Printf("[WhatsApp Bot] ⚙️ Executed %d tools for %s", len(executed), senderPhone)
-			}
-
-			// Send AI response back to sender
-			if aiResp != "" {
-				if err := serviceslayer.SendWhatsApp(db, cfg, senderPhone, aiResp); err != nil {
-					log.Printf("[WhatsApp Bot] ❌ Failed to send WhatsApp reply to %s: %v", senderPhone, err)
-				} else {
-					log.Printf("[WhatsApp Bot] ✅ Successfully replied to %s", senderPhone)
-				}
-			}
-		}(payload)
+		var req EntradaRequest
+		if err := c.ShouldBindJSON(&req); err != nil || strings.TrimSpace(req.Texto) == "" {
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "texto requerido"})
+			return
+		}
+		if !numeroAutorizado(serviceslayer.ResolveWhatsAppConfig(db, cfg), req.Numero) {
+			c.JSON(http.StatusForbidden, gin.H{"success": false, "error": "número no autorizado"})
+			return
+		}
+		c.JSON(http.StatusAccepted, gin.H{"success": true})
+		go responder(db, cfg, serviceslayer.FormatWhatsAppRecipient(req.Numero), strings.TrimSpace(req.Texto))
 	}
+}
+
+func responder(db *gorm.DB, cfg *config.Config, numero, texto string) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("[WhatsApp RNV] error inesperado: %v", r)
+		}
+	}()
+	charlasMu.Lock()
+	ch := charlas[numero]
+	if time.Since(ch.ultima) > charlaDura {
+		ch = charla{}
+	}
+	previos := append([]ai.ChatMessage(nil), ch.mensajes...)
+	charlasMu.Unlock()
+
+	history := append([]ai.ChatMessage{
+		{Role: "user", Content: "Instrucción del sistema: este mensaje llega por WhatsApp de la persona dueña. Responde corto y claro, en español sencillo, con formato de WhatsApp. No uses bloques :::."},
+		{Role: "model", Content: "Entendido."},
+	}, previos...)
+
+	resp, executed, hilo, err := ai.ProcessChatMessage(db, cfg, texto, history, "", ch.hilo)
+	if err != nil {
+		log.Printf("[WhatsApp RNV] el asistente falló: %v", err)
+		resp = "No pude responder ahora. Intente de nuevo en un momento."
+	}
+	resp = strings.TrimSpace(resp)
+	if resp == "" {
+		return
+	}
+	if err := serviceslayer.SendWhatsApp(db, cfg, numero, "🖥️ *RNV Manager*\n"+resp); err != nil {
+		log.Printf("[WhatsApp RNV] no se pudo responder: %v", err)
+		return
+	}
+	log.Printf("[WhatsApp RNV] respondido (%d acciones)", len(executed))
+
+	charlasMu.Lock()
+	ch.mensajes = append(previos, ai.ChatMessage{Role: "user", Content: texto}, ai.ChatMessage{Role: "model", Content: resp})
+	if len(ch.mensajes) > 6 {
+		ch.mensajes = ch.mensajes[len(ch.mensajes)-6:]
+	}
+	ch.ultima, ch.hilo = time.Now(), hilo
+	charlas[numero] = ch
+	charlasMu.Unlock()
 }

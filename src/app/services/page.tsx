@@ -1,5 +1,6 @@
 "use client";
 
+import { useDatosNuevos } from "@/lib/useDatosNuevos";
 import { useState, useEffect } from "react";
 import Link from "next/link";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -76,8 +77,8 @@ export default function ServicesPage() {
         url: "",
     });
 
-    const fetchServices = () => {
-        setIsLoading(true);
+    const fetchServices = (callado = false) => {
+        if (!callado) setIsLoading(true);
         Promise.all([
             servicesApi.overview(),
             fetch("/api/vps").then((r) => r.json()),
@@ -118,6 +119,8 @@ export default function ServicesPage() {
         fetchServices();
         servicesApi.offline().then((r) => setOfflineCount(r.count || 0)).catch(() => {});
     }, []);
+
+    useDatosNuevos(() => fetchServices(true));
 
     const handleProbeUrl = async () => {
         if (!formData.url.trim()) {

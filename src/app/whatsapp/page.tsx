@@ -53,7 +53,6 @@ export default function WhatsAppWizardPage() {
     const [tab, setTab] = useState<"instances" | "connect" | "directory">("instances");
     const [instances, setInstances] = useState<EvolutionInstanceInfo[]>([]);
     const [instancesLoading, setInstancesLoading] = useState(false);
-    const [newInstanceName, setNewInstanceName] = useState("");
     const [qr, setQr] = useState<QRData | null>(null);
     const [qrLoading, setQrLoading] = useState(false);
     const [dir, setDir] = useState<Directory | null>(null);
@@ -132,7 +131,6 @@ export default function WhatsAppWizardPage() {
             const res = await whatsappApi.selectInstance(instanceName.trim());
             if (res.success) {
                 addToast(`Instancia activa cambiada a '${instanceName}'`, "success");
-                setNewInstanceName("");
                 await Promise.all([loadInstances(), loadQR()]);
             } else {
                 addToast("Error al cambiar instancia", "error");
@@ -233,10 +231,10 @@ export default function WhatsAppWizardPage() {
                 <div>
                     <h1 className="text-3xl font-black flex items-center gap-3 tracking-tight text-gray-900">
                         <MessageCircle className="w-8 h-8 text-emerald-600" />
-                        WhatsApp & Evolution API
+                        WhatsApp
                     </h1>
                     <p className="text-sm text-muted-foreground mt-1">
-                        Gestiona múltiples instancias aisladas, vincula la línea empresa y envía notificaciones seguras.
+                        La línea de Renace que usa RNV Manager para avisos, y los números guardados.
                     </p>
                 </div>
                 <div className="flex bg-gray-100/80 p-1 rounded-2xl border border-gray-200">
@@ -252,7 +250,7 @@ export default function WhatsAppWizardPage() {
                         }`}
                     >
                         <Layers size={14} />
-                        Instancias EvoApi ({instances.length})
+                        Conexión
                     </button>
                     <button
                         onClick={() => {
@@ -294,10 +292,10 @@ export default function WhatsAppWizardPage() {
                                 <div>
                                     <CardTitle className="text-base font-bold text-gray-900 flex items-center gap-2">
                                         <Layers className="text-emerald-600 w-5 h-5" />
-                                        Instancias Activas en Evolution API
+                                        Línea de Renace
                                     </CardTitle>
                                     <p className="text-xs text-gray-500 mt-1">
-                                        Cada instancia está 100% aislada. RNV solo usa la instancia seleccionada y nunca interfiere con clientes.
+                                        RNV Manager solo escribe desde esta línea. Las conexiones de los clientes no se usan ni se muestran.
                                     </p>
                                 </div>
                                 <Button
@@ -321,8 +319,8 @@ export default function WhatsAppWizardPage() {
                                     </div>
                                 ) : instances.length === 0 ? (
                                     <div className="p-8 text-center bg-gray-50 rounded-2xl border border-gray-200">
-                                        <p className="text-sm font-semibold text-gray-700">No se encontraron instancias en Evolution API</p>
-                                        <p className="text-xs text-gray-500 mt-1">Crea una instancia nueva a continuación o revisa tu servidor EvoApi.</p>
+                                        <p className="text-sm font-semibold text-gray-700">No encontré la conexión de WhatsApp de Renace</p>
+                                        <p className="text-xs text-gray-500 mt-1">Vuelva a intentarlo en un momento.</p>
                                     </div>
                                 ) : (
                                     <div className="grid gap-3">
@@ -401,29 +399,6 @@ export default function WhatsAppWizardPage() {
                                     </div>
                                 )}
                             </div>
-
-                            {/* Manual instance name switcher / creator */}
-                            <div className="pt-4 border-t border-gray-100">
-                                <h4 className="text-xs font-bold text-gray-700 uppercase tracking-wider mb-2">
-                                    Conectar a Nombre de Instancia Personalizado
-                                </h4>
-                                <div className="flex gap-2 max-w-md">
-                                    <Input
-                                        placeholder="Ej: renace, renace-prod, etc."
-                                        value={newInstanceName}
-                                        onChange={(e) => setNewInstanceName(e.target.value)}
-                                        className="rounded-xl border-gray-300 text-xs h-9"
-                                    />
-                                    <Button
-                                        size="sm"
-                                        disabled={!newInstanceName.trim() || busy}
-                                        onClick={() => handleSelectInstance(newInstanceName)}
-                                        className="bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs h-9 shrink-0 gap-1"
-                                    >
-                                        <Check size={13} /> Guardar
-                                    </Button>
-                                </div>
-                            </div>
                         </CardContent>
                     </Card>
                 </div>
@@ -433,7 +408,7 @@ export default function WhatsAppWizardPage() {
             {tab === "connect" && (
                 <Card className="rounded-3xl border-2 border-emerald-100 overflow-hidden bg-white/90 backdrop-blur shadow-sm">
                     <CardHeader className="bg-emerald-50/60 border-b">
-                        <CardTitle className="text-lg font-bold">Estado de la Instancia Activa: <span className="text-emerald-700 font-mono">{qr?.instance || "renace"}</span></CardTitle>
+                        <CardTitle className="text-lg font-bold">Estado de la Instancia Activa: <span className="text-emerald-700 font-mono">{qr?.instance || "Renace"}</span></CardTitle>
                         <p className="text-xs text-muted-foreground font-normal">
                             Verifica la conexión o escanea el código QR con el WhatsApp de la empresa.
                         </p>

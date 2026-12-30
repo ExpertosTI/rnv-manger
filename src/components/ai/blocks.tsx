@@ -2,9 +2,9 @@
 
 import { useEffect, useState } from "react";
 import {
-    CheckCircle2, XCircle, Users, DollarSign, Server, FileText,
+    CheckCircle2, Users, DollarSign, Server, FileText,
     Search, Trash2, Plus, CreditCard, BarChart3, ArrowRight,
-    AlertTriangle, Check, Zap, RefreshCw, Eye, Download,
+    Check, Zap, RefreshCw, Eye, Download,
     Settings, Calendar, Mail, Shield, Database, Loader2, AppWindow,
 } from "lucide-react";
 import { motion } from "framer-motion";
@@ -13,6 +13,7 @@ import remarkGfm from "remark-gfm";
 import { useRouter } from "next/navigation";
 import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from "recharts";
 import type { RichBlock } from "./types";
+import { Respuesta } from "./respuesta";
 
 const ICON_MAP: Record<string, React.ElementType> = {
     crear: Plus, create: Plus, agregar: Plus, add: Plus,
@@ -133,38 +134,43 @@ function ActionButtonsBlock({ items, onAction }: { items: string[]; onAction: (c
     );
 }
 
+const sinCodigo = (t: string) => t.replace(/\s*\(código \d{8}\)\s*$/, "");
+
 function ConfirmBlock({ content, onConfirm, onCancel }: {
     content: string;
     onConfirm: () => void;
     onCancel: () => void;
 }) {
+    const [elegido, setElegido] = useState(false);
+    const elige = (f: () => void) => () => {
+        if (elegido) return;
+        setElegido(true);
+        f();
+    };
     return (
-        <motion.div
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="my-3 p-4 rounded-2xl bg-amber-500/10 border border-amber-400/30"
-        >
-            <div className="flex items-start gap-2 mb-3">
-                <AlertTriangle className="w-5 h-5 text-amber-400 flex-shrink-0 mt-0.5" />
-                <p className="text-sm text-amber-100">{content}</p>
-            </div>
+        <div className="ia-fila mt-3 rounded-2xl bg-violet-400/10 p-3.5" style={{ "--i": 12 } as React.CSSProperties}>
+            <p className="mb-3 break-words text-sm font-semibold leading-snug text-white">{sinCodigo(content)}</p>
             <div className="flex gap-2">
                 <button
-                    onClick={onConfirm}
-                    className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold
-                               bg-green-500/20 hover:bg-green-500/30 text-green-300 border border-green-400/40"
+                    onClick={elige(onConfirm)}
+                    disabled={elegido}
+                    className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-violet-500 px-4 text-sm font-semibold text-white
+                               transition hover:bg-violet-400 active:scale-[0.97] disabled:opacity-60
+                               focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-300"
                 >
-                    <CheckCircle2 className="w-4 h-4" /> Confirmar
+                    <Check className="h-4 w-4" /> Confirmar
                 </button>
                 <button
-                    onClick={onCancel}
-                    className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold
-                               bg-red-500/15 hover:bg-red-500/25 text-red-300 border border-red-400/30"
+                    onClick={elige(onCancel)}
+                    disabled={elegido}
+                    className="inline-flex min-h-11 items-center justify-center rounded-xl bg-white/[0.07] px-4 text-sm font-medium text-violet-100
+                               transition hover:bg-white/[0.13] active:scale-[0.97] disabled:opacity-60
+                               focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-300"
                 >
-                    <XCircle className="w-4 h-4" /> Cancelar
+                    Cancelar
                 </button>
             </div>
-        </motion.div>
+        </div>
     );
 }
 
@@ -197,23 +203,18 @@ function SummaryCardBlock({ items }: { items: string[] }) {
 
 function QuickActionsBlock({ items, onAction }: { items: string[]; onAction: (cmd: string) => void }) {
     return (
-        <div className="flex flex-wrap gap-1.5 my-2">
+        <div className="mt-3 flex flex-wrap gap-2">
             {items.map((item, i) => (
-                <motion.button
+                <button
                     key={i}
-                    whileHover={{ scale: 1.04, y: -1 }}
-                    whileTap={{ scale: 0.95 }}
-                    initial={{ opacity: 0, x: -8 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    transition={{ delay: i * 0.05 }}
                     onClick={() => onAction(item)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-medium
-                               bg-cyan-500/15 hover:bg-cyan-500/30 text-cyan-100 border border-cyan-400/30
-                               hover:border-cyan-300 transition-all cursor-pointer shadow-sm"
+                    style={{ "--i": 10 + i * 2 } as React.CSSProperties}
+                    className="ia-fila min-h-9 rounded-full bg-white/[0.07] px-3.5 py-1.5 text-left text-[13px] font-medium text-violet-100
+                               transition-colors hover:bg-violet-500/50 active:bg-violet-500/70
+                               focus-visible:outline focus-visible:outline-2 focus-visible:outline-violet-300"
                 >
-                    <Zap className="w-3 h-3 text-cyan-300" />
-                    <span>{item}</span>
-                </motion.button>
+                    {item}
+                </button>
             ))}
         </div>
     );
@@ -314,7 +315,10 @@ export function MessageBlocks({
     blocks,
     executedFunctions,
     onAction,
+    activo = true,
 }: {
+    /** Los botones solo valen en el último mensaje: los de antes ya pasaron. */
+    activo?: boolean;
     blocks: RichBlock[];
     executedFunctions?: { name: string; result?: { success?: boolean } }[];
     onAction: (cmd: string) => void;
@@ -322,6 +326,10 @@ export function MessageBlocks({
     return (
         <>
             {blocks.map((block, bi) => {
+                if (!activo && ["action-buttons", "quick-actions"].includes(block.type)) return null;
+                if (!activo && block.type === "confirm")
+                    return <p key={bi} className="mt-2 text-sm text-violet-200/70">{sinCodigo(block.content)}</p>;
+                if (!activo && ["navigate", "open-app"].includes(block.type)) return null;
                 switch (block.type) {
                     case "action-buttons":
                         return <ActionButtonsBlock key={bi} items={block.items || []} onAction={onAction} />;
@@ -345,14 +353,16 @@ export function MessageBlocks({
                     case "open-app":
                         return <OpenAppBlock key={bi} content={block.content} />;
                     default:
+                        // Tablas, enlaces y títulos van con markdown; lo demás, con el dibujo propio
+                        if (!/^\s*(\||#|- |\d+\. |```)|\]\(/m.test(block.content)) return <Respuesta key={bi} texto={block.content} />;
                         return <MarkdownBlock key={bi} content={block.content} onAction={onAction} />;
                 }
             })}
 
-            {executedFunctions && executedFunctions.some((fn) => fn?.result?.success !== false) && (
+            {executedFunctions && executedFunctions.some((fn) => fn?.result?.success !== false && !fn.name.startsWith("local_")) && (
                 <div className="mt-2 flex flex-wrap gap-1">
                     {executedFunctions
-                        .filter((fn) => fn?.result?.success !== false)
+                        .filter((fn) => fn?.result?.success !== false && !fn.name.startsWith("local_"))
                         .map((fn, i) => (
                             <span
                                 key={i}

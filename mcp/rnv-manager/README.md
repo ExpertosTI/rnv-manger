@@ -67,3 +67,11 @@ npm run inspect
 - `.env` está en `.gitignore` — no lo subas a git.
 - El MCP no expone vault/SSH.
 - Corre en tu Mac; no es un servicio en el VPS.
+
+## Por internet, sin instalar nada (desde la API `completa`)
+
+`POST https://rnv.renace.tech/api/mcp` con `Authorization: Bearer rnv_…` (token de Ajustes). El token de consulta solo ve; con el de administración, los cambios quedan esperando que una persona los apruebe en RNV Manager escribiendo «por aprobar».
+
+```bash
+claude mcp add --transport http rnv https://rnv.renace.tech/api/mcp --header "Authorization: Bearer $RNV_API_TOKEN"
+```

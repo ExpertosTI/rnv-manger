@@ -19,6 +19,9 @@ type toolExecutor struct {
 	cfg    *config.Config
 	odoo   *serviceslayer.OdooClient
 	odooOK bool
+
+	external bool // pedido llegado por WhatsApp
+	aprobado bool // una persona pulsó Confirmar
 }
 
 type executedFunction struct {
@@ -39,6 +42,10 @@ func newToolExecutor(db *gorm.DB, cfg *config.Config) *toolExecutor {
 
 func (te *toolExecutor) execute(name string, args map[string]interface{}) executedFunction {
 	result := executedFunction{Name: name, Args: args}
+	if cambian[name] && !preguntanSolas[name] && !te.aprobado {
+		result.Result = te.frena(name, args)
+		return result
+	}
 
 	switch name {
 	case "odoo_test_connection":
@@ -114,19 +121,25 @@ func (te *toolExecutor) execute(name string, args map[string]interface{}) execut
 	case "rnv_dns_lookup":
 		result.Result = te.rnvDNSLookup(args)
 	case "rnv_send_email":
-		result.Result = te.rnvSendEmail(args)
+		result.Result = te.pedirEmail(args)
 	case "rnv_send_whatsapp":
-		result.Result = te.rnvSendWhatsApp(args)
+		result.Result = te.pedirWhatsApp(args)
 	case "rnv_create_affiliate_invite":
 		result.Result = te.rnvCreateAffiliateInvite(args)
 	case "rnv_whatsapp_report":
 		result.Result = te.rnvWhatsAppReport(args)
 	case "rnv_billing_remind":
-		result.Result = te.rnvBillingRemind(args)
+		result.Result = te.pedirRecordatorio(args)
 	case "rnv_service_health":
 		result.Result = te.rnvServiceHealth(args)
 	case "rnv_list_offline_services":
 		result.Result = te.rnvListOfflineServices(args)
+	case "odoo_todos_salud":
+		result.Result = te.fleet("salud", args)
+	case "odoo_errores":
+		result.Result = te.fleet("registro", args)
+	case "odoo_ventas":
+		result.Result = te.fleet("ventas", args)
 	case "rnv_topology":
 		result.Result = te.rnvTopology(args)
 	case "rnv_list_collaborators":
@@ -396,7 +409,7 @@ func (te *toolExecutor) rnvCreateClient(args map[string]interface{}) map[string]
 	client := models.Client{
 		Name:         name,
 		IsActive:     true,
-		Currency:     "USD",
+		Currency:     normalizeCurrency(strArg(args, "currency")),
 		PaymentDay:   intArg(args, "paymentDay", 1),
 		BillingCycle: serviceslayer.BillingCycleMonthly,
 	}
@@ -410,7 +423,7 @@ func (te *toolExecutor) rnvCreateClient(args map[string]interface{}) map[string]
 		client.Email = &v
 	}
 	phone := strArg(args, "phone")
-	if phone == "" {
+	if phone == "" && !boolArg(args, "sinBuscar", false) {
 		// Buscar automáticamente en WhatsApp si existe el contacto
 		if contacts, err := serviceslayer.FetchWhatsAppContacts(te.db, te.cfg, name, 3); err == nil && len(contacts) > 0 {
 			phone = contacts[0].Number
@@ -591,6 +604,7 @@ func (te *toolExecutor) rnvUpdateClient(args map[string]interface{}) map[string]
 	if err := te.db.Model(&client).Updates(updates).Error; err != nil {
 		return map[string]interface{}{"success": false, "error": err.Error()}
 	}
+	serviceslayer.RecalculateClientCost(te.db, client.ID)
 	te.db.First(&client, "id = ?", client.ID)
 	return map[string]interface{}{
 		"success": true,
@@ -1241,13 +1255,13 @@ func (te *toolExecutor) rnvScheduleTask(args map[string]interface{}) map[string]
 	if dateStr == "" {
 		return map[string]interface{}{"success": false, "error": "date requerido (YYYY-MM-DD o YYYY-MM-DDTHH:MM)"}
 	}
-	scheduledAt, err := time.Parse("2006-01-02T15:04", dateStr)
+	scheduledAt, err := time.ParseInLocation("2006-01-02T15:04", dateStr, zonaRD)
 	if err != nil {
 		scheduledAt, err = time.Parse("2006-01-02", dateStr)
 		if err != nil {
 			return map[string]interface{}{"success": false, "error": "fecha inválida: use YYYY-MM-DD"}
 		}
-		scheduledAt = time.Date(scheduledAt.Year(), scheduledAt.Month(), scheduledAt.Day(), 9, 0, 0, 0, time.Local)
+		scheduledAt = time.Date(scheduledAt.Year(), scheduledAt.Month(), scheduledAt.Day(), 9, 0, 0, 0, zonaRD)
 	}
 
 	taskType := strArg(args, "type")
@@ -1293,7 +1307,7 @@ func (te *toolExecutor) rnvScheduleTask(args map[string]interface{}) map[string]
 	}
 	return map[string]interface{}{
 		"success": true,
-		"message": fmt.Sprintf("Recordatorio programado para %s", scheduledAt.Format("2006-01-02 15:04")),
+		"message": fmt.Sprintf("Tarea anotada para el %s", scheduledAt.In(zonaRD).Format("02/01/2006 a las 3:04 PM")),
 		"task": map[string]interface{}{
 			"id": task.ID, "title": task.Title, "type": task.Type,
 			"scheduledAt": task.ScheduledAt.Format(time.RFC3339), "status": task.Status,
@@ -1897,93 +1911,118 @@ func (te *toolExecutor) rnvWhatsAppReport(args map[string]interface{}) map[strin
 	}
 }
 
-func (te *toolExecutor) rnvBillingRemind(args map[string]interface{}) map[string]interface{} {
-	clientID := strArg(args, "clientId")
-	clientName := strArg(args, "clientName")
-	channel := strings.ToLower(strArg(args, "channel"))
-	if channel == "" {
-		channel = "email"
-	}
-	now := time.Now()
+func (te *toolExecutor) soloPanel() map[string]interface{} {
+	return map[string]interface{}{"success": false, "error": "No enviado: los mensajes a clientes solo se preparan y aprueban desde el panel de RNV Manager"}
+}
 
-	sendOne := func(cl models.Client) (string, error) {
-		overdue, daysLate, amount := serviceslayer.ClientOverdueInfo(te.db, cl, now)
-		if !overdue || amount <= 0 {
-			return "", fmt.Errorf("cliente no está en mora")
+func (te *toolExecutor) pedirEmail(args map[string]interface{}) map[string]interface{} {
+	to := strings.TrimSpace(strArg(args, "to"))
+	if to != "" && strings.EqualFold(to, te.cfg.NotificationEmail) {
+		return te.rnvSendEmail(args)
+	}
+	if te.external {
+		return te.soloPanel()
+	}
+	subject, body := strArg(args, "subject"), strArg(args, "body")
+	if to == "" || subject == "" || body == "" {
+		return map[string]interface{}{"success": false, "error": "to, subject y body requeridos"}
+	}
+	return pedirAprobacion("¿Enviar este correo a "+to+"?", "*"+subject+"*\n\n"+body, func() map[string]interface{} {
+		return te.rnvSendEmail(args)
+	})
+}
+
+func (te *toolExecutor) pedirWhatsApp(args map[string]interface{}) map[string]interface{} {
+	to, text := strings.TrimSpace(strArg(args, "to")), strArg(args, "text")
+	if to == "" || text == "" {
+		return te.rnvSendWhatsApp(args) // sin destino va por correo al admin
+	}
+	if te.external {
+		return te.soloPanel()
+	}
+	return pedirAprobacion("¿Enviar este WhatsApp a "+to+"?", text, func() map[string]interface{} {
+		args["force"] = true // la persona vio el número y lo aprobó
+		return te.rnvSendWhatsApp(args)
+	})
+}
+
+// pedirRecordatorio prepara el recordatorio de cobro de UN cliente y pregunta antes de enviarlo.
+func (te *toolExecutor) pedirRecordatorio(args map[string]interface{}) map[string]interface{} {
+	fallo := func(m string) map[string]interface{} {
+		return map[string]interface{}{"success": false, "error": m}
+	}
+	if te.external {
+		return te.soloPanel()
+	}
+	var cl models.Client
+	if id := strArg(args, "clientId"); id != "" {
+		if te.db.First(&cl, "id = ?", id).Error != nil {
+			return fallo("cliente no encontrado")
 		}
-		switch channel {
-		case "whatsapp", "wa":
-			if err := serviceslayer.SendOverdueInvoiceWhatsApp(te.db, te.cfg, cl, amount, daysLate); err != nil {
-				return "", err
-			}
-			return fmt.Sprintf("WhatsApp (849) → cliente %s (%s)", cl.Name, serviceslayer.FormatWhatsAppRecipient(derefStr(cl.Phone))), nil
-		default:
-			if cl.Email == nil || *cl.Email == "" {
-				return "", fmt.Errorf("cliente sin email")
-			}
-			if err := serviceslayer.SendOverdueInvoiceEmail(te.db, te.cfg, cl, amount, daysLate); err != nil {
-				return "", err
-			}
-			return "Email enviado a " + cl.Name, nil
+	} else if name := strings.TrimSpace(strArg(args, "clientName")); name != "" {
+		var found []models.Client
+		te.db.Where("name ILIKE ?", "%"+name+"%").Limit(6).Find(&found)
+		if len(found) == 0 {
+			return fallo("cliente no encontrado: " + name)
 		}
+		if len(found) > 1 {
+			var names []string
+			for _, f := range found {
+				names = append(names, f.Name)
+			}
+			return fallo("hay varios clientes con ese nombre, indica cuál: " + strings.Join(names, ", "))
+		}
+		cl = found[0]
+	} else {
+		return fallo("indica a qué cliente; los recordatorios se aprueban uno por uno")
 	}
 
-	if clientID != "" {
-		var cl models.Client
-		if te.db.First(&cl, "id = ?", clientID).Error != nil {
-			return map[string]interface{}{"success": false, "error": "cliente no encontrado"}
-		}
-		msg, err := sendOne(cl)
-		if err != nil {
-			return map[string]interface{}{"success": false, "error": err.Error()}
-		}
-		return map[string]interface{}{"success": true, "message": msg}
+	overdue, daysLate, amount := serviceslayer.ClientOverdueInfo(te.db, cl, time.Now())
+	if !overdue || amount <= 0 {
+		return fallo(cl.Name + " no está en mora")
 	}
-	if clientName != "" {
-		var cl models.Client
-		if te.db.Where("name ILIKE ?", "%"+clientName+"%").First(&cl).Error != nil {
-			return map[string]interface{}{"success": false, "error": "cliente no encontrado: " + clientName}
-		}
-		msg, err := sendOne(cl)
-		if err != nil {
-			return map[string]interface{}{"success": false, "error": err.Error()}
-		}
-		return map[string]interface{}{"success": true, "message": msg}
+	ch := strings.ToLower(strArg(args, "channel"))
+	wa := ch == "whatsapp" || ch == "wa"
+	via, dest := "correo", strings.TrimSpace(derefStr(cl.Email))
+	if wa {
+		via, dest = "WhatsApp", strings.TrimSpace(derefStr(cl.Phone))
 	}
-	var clients []models.Client
-	te.db.Where("is_active = true").Find(&clients)
-	sent, failed := 0, 0
-	for _, cl := range clients {
-		overdue, daysLate, amount := serviceslayer.ClientOverdueInfo(te.db, cl, now)
-		if !overdue || amount <= 0 {
-			continue
+	if dest == "" {
+		return fallo(cl.Name + " no tiene " + map[bool]string{true: "teléfono", false: "correo"}[wa] + " registrado")
+	}
+
+	pregunta := fmt.Sprintf("¿Enviar a %s el recordatorio de cobro de $%.2f %s (%d días de atraso) por %s a %s?",
+		cl.Name, amount, cl.Currency, daysLate, via, dest)
+	id := cl.ID
+	return pedirAprobacion(pregunta, "", func() map[string]interface{} {
+		// Se vuelve a mirar: pudo pagar o cambiar el contacto mientras tanto
+		var now models.Client
+		if te.db.First(&now, "id = ?", id).Error != nil {
+			return fallo("cliente no encontrado")
 		}
-		if channel == "whatsapp" || channel == "wa" {
-			if cl.Phone == nil || strings.TrimSpace(*cl.Phone) == "" {
-				failed++
-				continue
-			}
-			if err := serviceslayer.SendOverdueInvoiceWhatsApp(te.db, te.cfg, cl, amount, daysLate); err != nil {
-				failed++
-			} else {
-				sent++
-			}
-			continue
+		contacto := derefStr(now.Email)
+		if wa {
+			contacto = derefStr(now.Phone)
 		}
-		if cl.Email == nil || *cl.Email == "" {
-			continue
+		late, days, due := serviceslayer.ClientOverdueInfo(te.db, now, time.Now())
+		if !late || due != amount || strings.TrimSpace(contacto) != dest {
+			return fallo("los datos de " + now.Name + " cambiaron desde la pregunta; pídelo otra vez")
 		}
-		if err := serviceslayer.SendOverdueInvoiceEmail(te.db, te.cfg, cl, amount, daysLate); err != nil {
-			failed++
+		var err error
+		if wa {
+			err = serviceslayer.SendOverdueInvoiceWhatsApp(te.db, te.cfg, now, due, days)
 		} else {
-			sent++
+			err = serviceslayer.SendOverdueInvoiceEmail(te.db, te.cfg, now, due, days)
 		}
-	}
-	return map[string]interface{}{
-		"success": true,
-		"message": fmt.Sprintf("Recordatorios: %d enviados, %d fallidos", sent, failed),
-		"sent":    sent, "failed": failed,
-	}
+		if err != nil {
+			return fallo(err.Error())
+		}
+		serviceslayer.CreateNotification(te.db, "info", "Recordatorio enviado",
+			"Aprobado y enviado a "+now.Name+" por "+via, models.JSON{
+				"clientId": now.ID, "type": "overdue_email", "daysLate": days, "manual": true,
+			})
+		return map[string]interface{}{"success": true, "message": "Recordatorio enviado a " + now.Name + " por " + via}
+	})
 }
 
 func (te *toolExecutor) rnvServiceHealth(args map[string]interface{}) map[string]interface{} {

@@ -3,6 +3,7 @@ package whatsapp
 import (
 	"fmt"
 	"net/http"
+	"os"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -109,6 +110,10 @@ func QR(db *gorm.DB, cfg *config.Config) gin.HandlerFunc {
 // Logout disconnects the current Evolution session so a new company QR can be scanned.
 func Logout(db *gorm.DB, cfg *config.Config) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		if os.Getenv("EVOLUTION_COMPARTIDA") == "1" {
+			c.JSON(http.StatusConflict, gin.H{"success": false, "error": "Esta conexión de WhatsApp también la usa el Odoo de Renace; desde aquí no se desconecta"})
+			return
+		}
 		if err := serviceslayer.LogoutEvolutionInstance(db, cfg); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": err.Error()})
 			return
@@ -196,7 +201,14 @@ func ListInstances(db *gorm.DB, cfg *config.Config) gin.HandlerFunc {
 			c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": err.Error()})
 			return
 		}
-		c.JSON(http.StatusOK, gin.H{"success": true, "data": instances})
+		// Solo la línea de Renace: las conexiones de los clientes no se enseñan ni se eligen aquí
+		suyas := []serviceslayer.EvolutionInstanceInfo{}
+		for _, i := range instances {
+			if i.IsCompany || i.IsCurrent {
+				suyas = append(suyas, i)
+			}
+		}
+		c.JSON(http.StatusOK, gin.H{"success": true, "data": suyas})
 	}
 }
 
@@ -214,6 +226,24 @@ func SelectInstance(db *gorm.DB, cfg *config.Config) gin.HandlerFunc {
 		}
 
 		req.Instance = strings.TrimSpace(req.Instance)
+		if os.Getenv("EVOLUTION_COMPARTIDA") == "1" {
+			c.JSON(http.StatusConflict, gin.H{"success": false, "error": "RNV usa siempre la línea de Renace, la misma de su Odoo. No se cambia desde aquí."})
+			return
+		}
+		// Nunca la conexión de un cliente: tiene que ser la línea de la empresa
+		instancias, err := serviceslayer.FetchAllEvolutionInstances(db, cfg)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": err.Error()})
+			return
+		}
+		esRenace := false
+		for _, i := range instancias {
+			esRenace = esRenace || (i.IsCompany && i.Name == req.Instance)
+		}
+		if !esRenace {
+			c.JSON(http.StatusForbidden, gin.H{"success": false, "error": "Esa conexión es de un cliente. RNV solo puede usar la línea de Renace."})
+			return
+		}
 		var setting models.AppSettings
 		if err := db.Where("key = ?", "evolution_instance").First(&setting).Error; err != nil {
 			setting = models.AppSettings{

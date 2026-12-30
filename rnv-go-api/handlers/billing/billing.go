@@ -144,7 +144,14 @@ func CreatePayment(db *gorm.DB) gin.HandlerFunc {
 				c.JSON(http.StatusNotFound, gin.H{"success": false, "error": "Cliente no encontrado"})
 				return
 			}
+			if id := middleware.Colaborador(c); id != "" && (cl.AffiliateID == nil || *cl.AffiliateID != id) {
+				c.JSON(http.StatusForbidden, gin.H{"success": false, "error": "No tiene acceso a este cliente"})
+				return
+			}
 			amount := serviceslayer.ClientChargeAmount(cl)
+			if v, ok := raw["amount"].(float64); ok && v > 0 {
+				amount = v // lo que escribió la persona manda
+			}
 			cycle := serviceslayer.ClientBillingCycle(cl)
 			payment := models.Payment{
 				Amount:       amount,

@@ -221,19 +221,15 @@ func RecalculateClientCost(db *gorm.DB, clientID string) {
 	var r Result
 	db.Raw(`
 		SELECT
-			COALESCE(SUM(v.monthly_cost),0) as vps_cost,
-			COALESCE(SUM(
+			(SELECT COALESCE(SUM(v.monthly_cost),0) FROM vps v WHERE v.client_id = ?) as vps_cost,
+			(SELECT COALESCE(SUM(
 				CASE
 					WHEN s.billing_cycle = 'annual' AND COALESCE(s.annual_cost,0) > 0
 						THEN s.annual_cost / 12.0
 					ELSE COALESCE(s.monthly_cost,0)
 				END
-			),0) as service_cost
-		FROM clients c
-		LEFT JOIN vps v ON v.client_id = c.id
-		LEFT JOIN services s ON s.client_id = c.id
-		WHERE c.id = ?
-	`, clientID).Scan(&r)
+			),0) FROM services s WHERE s.client_id = ?) as service_cost
+	`, clientID, clientID).Scan(&r)
 
 	var client models.Client
 	if err := db.First(&client, "id = ?", clientID).Error; err != nil {

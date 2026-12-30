@@ -69,6 +69,10 @@ func Create(db *gorm.DB) gin.HandlerFunc {
 		if role == "" {
 			role = "admin"
 		}
+		if role != "admin" && role != "superadmin" && role != "affiliate" && role != "collaborator" {
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "Papel no válido"})
+			return
+		}
 
 		user := models.User{
 			Username: req.Username,

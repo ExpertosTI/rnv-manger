@@ -348,7 +348,16 @@ func Delete(db *gorm.DB) gin.HandlerFunc {
 			return
 		}
 
-		db.Delete(&client)
+		// Los cobros programados son parte del cliente; los pagos ya recibidos no se tocan
+		if err := db.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Where("client_id = ?", id).Delete(&models.ClientCharge{}).Error; err != nil {
+				return err
+			}
+			return tx.Delete(&client).Error
+		}); err != nil {
+			c.JSON(http.StatusConflict, gin.H{"success": false, "error": "No se pudo eliminar: el cliente tiene datos asociados. Puede marcarlo como inactivo."})
+			return
+		}
 		userID := middleware.GetUserID(c)
 		ip := middleware.GetClientIP(c)
 		serviceslayer.LogAudit(db, "DELETE", "client", "Cliente eliminado: "+client.Name,
